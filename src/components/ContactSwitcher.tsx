@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -282,210 +283,216 @@ export const ContactSwitcher: React.FC<ContactSwitcherProps> = ({
         </div>
       )}
 
-      {createModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="create-contact-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCreateModalOpen(false);
-          }}
-        >
-          <form className="modal-panel modal-panel-sm" onSubmit={handleCreateSubmit}>
-            <div className="modal-header">
-              <h3 id="create-contact-title" className="modal-title-with-icon">
-                <Plus size={17} />
-                Nový kontakt
-              </h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setCreateModalOpen(false)}
-                aria-label="Zavřít"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <div className="field-group">
-                <label className="field-label" htmlFor="input-new-contact-name">
-                  Název kontaktu *
-                </label>
-                <input
-                  id="input-new-contact-name"
-                  type="text"
-                  className="text-input"
-                  value={newName}
-                  onChange={(e) => {
-                    setNewName(e.target.value);
-                    if (createError) setCreateError('');
-                  }}
-                  placeholder="Např. Kontakt 55/2 nebo EG.D"
-                  maxLength={120}
-                  autoFocus
-                  required
-                />
+      {createModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-contact-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCreateModalOpen(false);
+            }}
+          >
+            <form className="modal-panel modal-panel-sm" onSubmit={handleCreateSubmit}>
+              <div className="modal-header">
+                <h3 id="create-contact-title" className="modal-title-with-icon">
+                  <Plus size={17} />
+                  Nový kontakt
+                </h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setCreateModalOpen(false)}
+                  aria-label="Zavřít"
+                >
+                  <X size={18} />
+                </button>
               </div>
 
-              <div className="field-group">
-                <span className="field-label">Výchozí obsah</span>
-                <div className="contact-create-modes">
-                  <button
-                    id="btn-contact-mode-empty"
-                    type="button"
-                    className={`choice-btn contact-mode-btn ${createMode === 'empty' ? 'selected' : ''}`}
-                    onClick={() => setCreateMode('empty')}
-                  >
-                    <FilePlus2 size={15} />
-                    <span>Prázdný kontakt</span>
-                  </button>
-                  <button
-                    id="btn-contact-mode-copy"
-                    type="button"
-                    className={`choice-btn contact-mode-btn ${createMode === 'copy' ? 'selected' : ''}`}
-                    onClick={() => setCreateMode('copy')}
-                  >
-                    <Copy size={15} />
-                    <span>Kopie existujícího</span>
-                  </button>
-                </div>
-              </div>
-
-              {createMode === 'copy' && (
-                <div className="vyrobna-subpanel">
-                  <div className="field-group">
-                    <label className="field-label" htmlFor="select-copy-source-contact">
-                      Zdrojový kontakt
-                    </label>
-                    <select
-                      id="select-copy-source-contact"
-                      className="select-input"
-                      value={sourceContactId}
-                      onChange={(e) => setSourceContactId(e.target.value)}
-                    >
-                      {contacts.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <label className="flag-toggle">
-                    <input
-                      id="chk-copy-contact-items"
-                      type="checkbox"
-                      checked={includeItems}
-                      onChange={(e) => setIncludeItems(e.target.checked)}
-                    />
-                    <span>Zkopírovat i všechny podmínky (jinak jen filtry a skupiny)</span>
+              <div className="modal-body">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="input-new-contact-name">
+                    Název kontaktu *
                   </label>
+                  <input
+                    id="input-new-contact-name"
+                    type="text"
+                    className="text-input"
+                    value={newName}
+                    onChange={(e) => {
+                      setNewName(e.target.value);
+                      if (createError) setCreateError('');
+                    }}
+                    placeholder="Např. Kontakt 55/2 nebo EG.D"
+                    maxLength={120}
+                    autoFocus
+                    required
+                  />
                 </div>
-              )}
 
-              {createError && (
-                <div className="reg-alert danger" style={{ marginTop: '0.75rem' }} role="alert">
-                  <span>{createError}</span>
+                <div className="field-group">
+                  <span className="field-label">Výchozí obsah</span>
+                  <div className="contact-create-modes">
+                    <button
+                      id="btn-contact-mode-empty"
+                      type="button"
+                      className={`choice-btn contact-mode-btn ${createMode === 'empty' ? 'selected' : ''}`}
+                      onClick={() => setCreateMode('empty')}
+                    >
+                      <FilePlus2 size={15} />
+                      <span>Prázdný kontakt</span>
+                    </button>
+                    <button
+                      id="btn-contact-mode-copy"
+                      type="button"
+                      className={`choice-btn contact-mode-btn ${createMode === 'copy' ? 'selected' : ''}`}
+                      onClick={() => setCreateMode('copy')}
+                    >
+                      <Copy size={15} />
+                      <span>Kopie existujícího</span>
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
 
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setCreateModalOpen(false)}
-              >
-                Zrušit
-              </button>
-              <button
-                id="btn-submit-create-contact"
-                type="submit"
-                className="btn btn-accent"
-                disabled={creating}
-              >
-                {creating ? 'Vytvářím…' : 'Vytvořit'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                {createMode === 'copy' && (
+                  <div className="vyrobna-subpanel">
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="select-copy-source-contact">
+                        Zdrojový kontakt
+                      </label>
+                      <select
+                        id="select-copy-source-contact"
+                        className="select-input"
+                        value={sourceContactId}
+                        onChange={(e) => setSourceContactId(e.target.value)}
+                      >
+                        {contacts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-      {renameTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="rename-contact-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setRenameTarget(null);
-          }}
-        >
-          <form className="modal-panel modal-panel-sm" onSubmit={handleRenameSubmit}>
-            <div className="modal-header">
-              <h3 id="rename-contact-title" className="modal-title-with-icon">
-                <Edit3 size={17} />
-                Přejmenovat kontakt
-              </h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setRenameTarget(null)}
-                aria-label="Zavřít"
-              >
-                <X size={18} />
-              </button>
-            </div>
+                    <label className="flag-toggle">
+                      <input
+                        id="chk-copy-contact-items"
+                        type="checkbox"
+                        checked={includeItems}
+                        onChange={(e) => setIncludeItems(e.target.checked)}
+                      />
+                      <span>Zkopírovat i všechny podmínky (jinak jen filtry a skupiny)</span>
+                    </label>
+                  </div>
+                )}
 
-            <div className="modal-body">
-              <div className="field-group">
-                <label className="field-label" htmlFor="input-rename-contact-name">
-                  Název kontaktu *
-                </label>
-                <input
-                  id="input-rename-contact-name"
-                  type="text"
-                  className="text-input"
-                  value={renameTarget.name}
-                  onChange={(e) => {
-                    setRenameTarget({ ...renameTarget, name: e.target.value });
-                    if (renameError) setRenameError('');
-                  }}
-                  maxLength={120}
-                  autoFocus
-                  required
-                />
+                {createError && (
+                  <div className="reg-alert danger" style={{ marginTop: '0.75rem' }} role="alert">
+                    <span>{createError}</span>
+                  </div>
+                )}
               </div>
 
-              {renameError && (
-                <div className="reg-alert danger" role="alert">
-                  <span>{renameError}</span>
-                </div>
-              )}
-            </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setCreateModalOpen(false)}
+                >
+                  Zrušit
+                </button>
+                <button
+                  id="btn-submit-create-contact"
+                  type="submit"
+                  className="btn btn-accent"
+                  disabled={creating}
+                >
+                  {creating ? 'Vytvářím…' : 'Vytvořit'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
 
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setRenameTarget(null)}
-              >
-                Zrušit
-              </button>
-              <button
-                id="btn-submit-rename-contact"
-                type="submit"
-                className="btn btn-accent"
-                disabled={renaming}
-              >
-                {renaming ? 'Ukládám…' : 'Uložit'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {renameTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rename-contact-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setRenameTarget(null);
+            }}
+          >
+            <form className="modal-panel modal-panel-sm" onSubmit={handleRenameSubmit}>
+              <div className="modal-header">
+                <h3 id="rename-contact-title" className="modal-title-with-icon">
+                  <Edit3 size={17} />
+                  Přejmenovat kontakt
+                </h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setRenameTarget(null)}
+                  aria-label="Zavřít"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="modal-body">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="input-rename-contact-name">
+                    Název kontaktu *
+                  </label>
+                  <input
+                    id="input-rename-contact-name"
+                    type="text"
+                    className="text-input"
+                    value={renameTarget.name}
+                    onChange={(e) => {
+                      setRenameTarget({ ...renameTarget, name: e.target.value });
+                      if (renameError) setRenameError('');
+                    }}
+                    maxLength={120}
+                    autoFocus
+                    required
+                  />
+                </div>
+
+                {renameError && (
+                  <div className="reg-alert danger" role="alert">
+                    <span>{renameError}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setRenameTarget(null)}
+                >
+                  Zrušit
+                </button>
+                <button
+                  id="btn-submit-rename-contact"
+                  type="submit"
+                  className="btn btn-accent"
+                  disabled={renaming}
+                >
+                  {renaming ? 'Ukládám…' : 'Uložit'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
