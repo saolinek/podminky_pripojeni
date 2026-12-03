@@ -1,0 +1,972 @@
+import appCss from '../index.css?raw';
+import {
+  type ChecklistItemTemplate,
+  type FilterParamDefinition,
+  type FilterValues,
+  getItemFilterValues,
+  LEGACY_VYROBNA_OPTION_IDS,
+  type PhaseGroup,
+} from '../types';
+
+export interface ExportContactHtmlParams {
+  contactName: string;
+  filterSchema: FilterParamDefinition[];
+  groups: PhaseGroup[];
+  items: ChecklistItemTemplate[];
+  initialFilterValues: FilterValues;
+  defaultFilterValues: FilterValues;
+  initialCheckedIds: string[];
+  initialItemNotes: Record<string, string>;
+  theme: 'light' | 'dark';
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeJsonForScript(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export function buildContactExportFilename(contactName: string): string {
+  const slug = contactName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `podminky-${slug || 'kontakt'}.html`;
+}
+
+export function generateStandaloneContactHtml(params: ExportContactHtmlParams): string {
+  const safeTheme = params.theme === 'dark' ? 'dark' : 'light';
+  const safeName = params.contactName.trim() || 'Kontakt';
+  const cleanCss = appCss.replace(/<\/style>/gi, '<\\/style>');
+
+  const exportPayload = {
+    contactName: safeName,
+    filterSchema: params.filterSchema,
+    groups: params.groups,
+    items: [...params.items]
+      .sort((a, b) => a.order - b.order)
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        phase: item.phase,
+        order: item.order,
+        filterValues: getItemFilterValues(item),
+      })),
+    initialFilterValues: params.initialFilterValues,
+    defaultFilterValues: params.defaultFilterValues,
+    initialCheckedIds: params.initialCheckedIds,
+    initialItemNotes: params.initialItemNotes,
+    theme: safeTheme,
+    legacyVyrobnaIds: [...LEGACY_VYROBNA_OPTION_IDS],
+  };
+
+  const standaloneCss = `
+.config-sticky {
+  top: 1.25rem;
+}
+.summary-banner.sticky-progress {
+  top: 1rem;
+}
+.export-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.export-contact-subtitle {
+  margin: -0.25rem 0 1rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.export-contact-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.multi-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.multi-choice-grid .choice-btn {
+  text-align: center;
+}
+.multi-choice-grid .choice-btn.selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+.multi-choice-grid .choice-btn.selected:hover {
+  background: var(--accent-hover);
+  color: #ffffff;
+}
+.multi-choice-grid .choice-btn-wide {
+  grid-column: 1 / -1;
+}
+`;
+
+  const clientScript = `
+(function () {
+  'use strict';
+
+  var PAYLOAD = ${safeJsonForScript(exportPayload)};
+  var KGJ_IDS = ['KGJ_SYNCHRONNI', 'KGJ_KOMBINACE', 'KGJ_NESYNCHRONNI'];
+  var LEGACY_VYROBNA_SET = {};
+  for (var li = 0; li < PAYLOAD.legacyVyrobnaIds.length; li++) {
+    LEGACY_VYROBNA_SET[PAYLOAD.legacyVyrobnaIds[li]] = true;
+  }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function hasFullLegacyVyrobnaOptions(param) {
+    if (!param || param.specialWidget !== 'vyrobna_composite' || param.selectionMode !== 'multi') {
+      return false;
+    }
+    var ids = {};
+    for (var i = 0; i < param.options.length; i++) {
+      ids[param.options[i].id] = true;
+    }
+    for (var j = 0; j < PAYLOAD.legacyVyrobnaIds.length; j++) {
+      if (!ids[PAYLOAD.legacyVyrobnaIds[j]]) return false;
+    }
+    return true;
+  }
+
+  function normalizeVyrobnaCompositeSelection(types) {
+    var map = {};
+    var order = [];
+    for (var i = 0; i < types.length; i++) {
+      var id = types[i];
+      if (!map[id]) {
+        map[id] = true;
+        order.push(id);
+      }
+    }
+    var hasFve = !!map['FVE'];
+    var hasZue = !!map['ZUE'];
+    var hasKgj = !!(map['KGJ_SYNCHRONNI'] || map['KGJ_KOMBINACE'] || map['KGJ_NESYNCHRONNI']);
+
+    if (hasFve && hasZue) {
+      if (!map['FVE_ZUE_SPOLECNY'] && !map['FVE_ZUE_SAMOSTATNE']) {
+        map['FVE_ZUE_SPOLECNY'] = true;
+        order.push('FVE_ZUE_SPOLECNY');
+      } else if (map['FVE_ZUE_SPOLECNY'] && map['FVE_ZUE_SAMOSTATNE']) {
+        delete map['FVE_ZUE_SAMOSTATNE'];
+      }
+    } else {
+      delete map['FVE_ZUE_SPOLECNY'];
+      delete map['FVE_ZUE_SAMOSTATNE'];
+    }
+
+    if (hasKgj) {
+      if (map['KGJ_NESYNCHRONNI']) {
+        delete map['KGJ_SYNCHRONNI'];
+        delete map['KGJ_KOMBINACE'];
+      } else if (hasFve || hasZue) {
+        if (!map['KGJ_KOMBINACE']) {
+          map['KGJ_KOMBINACE'] = true;
+          order.push('KGJ_KOMBINACE');
+        }
+        delete map['KGJ_SYNCHRONNI'];
+      } else {
+        if (!map['KGJ_SYNCHRONNI']) {
+          map['KGJ_SYNCHRONNI'] = true;
+          order.push('KGJ_SYNCHRONNI');
+        }
+        delete map['KGJ_KOMBINACE'];
+      }
+    }
+
+    var out = [];
+    for (var k = 0; k < order.length; k++) {
+      if (map[order[k]]) {
+        out.push(order[k]);
+        delete map[order[k]];
+      }
+    }
+    return out;
+  }
+
+  function findParam(schema, id) {
+    for (var i = 0; i < schema.length; i++) {
+      if (schema[i].id === id) return schema[i];
+    }
+    return null;
+  }
+
+  function isParamVisible(param, values, schema, visited) {
+    if (!param.showWhen) return true;
+    var parentId = param.showWhen.paramId;
+    var vis = visited || {};
+    if (!parentId || parentId === param.id || vis[param.id]) return true;
+    var parent = findParam(schema, parentId);
+    if (!parent) return true;
+
+    var nextVis = {};
+    for (var k in vis) {
+      if (Object.prototype.hasOwnProperty.call(vis, k)) nextVis[k] = true;
+    }
+    nextVis[param.id] = true;
+
+    if (!isParamVisible(parent, values, schema, nextVis)) return false;
+
+    var parentValues = values[parentId] || [];
+    var targetOpts = param.showWhen.optionIds || [];
+    var mode = param.showWhen.mode;
+
+    if (mode === 'any') {
+      return parentValues.length > 0;
+    }
+    if (mode === 'includes_any') {
+      if (targetOpts.length === 0) return false;
+      for (var i = 0; i < targetOpts.length; i++) {
+        if (parentValues.indexOf(targetOpts[i]) !== -1) return true;
+      }
+      return false;
+    }
+    if (mode === 'includes_all') {
+      if (targetOpts.length === 0) return false;
+      for (var j = 0; j < targetOpts.length; j++) {
+        if (parentValues.indexOf(targetOpts[j]) === -1) return false;
+      }
+      return true;
+    }
+    return true;
+  }
+
+  function arraysEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
+  function normalizeFilterValues(values, schema) {
+    var working = {};
+    for (var i = 0; i < schema.length; i++) {
+      var p = schema[i];
+      working[p.id] = Array.isArray(values[p.id]) ? values[p.id].slice() : [];
+    }
+
+    var maxPasses = Math.max(1, schema.length + 1);
+    for (var pass = 0; pass < maxPasses; pass++) {
+      var changed = false;
+      var next = {};
+
+      for (var j = 0; j < schema.length; j++) {
+        var param = schema[j];
+        var validMap = {};
+        for (var o = 0; o < param.options.length; o++) {
+          validMap[param.options[o].id] = true;
+        }
+        var visible = isParamVisible(param, working, schema);
+        var normalized;
+
+        if (!visible) {
+          normalized = [];
+        } else {
+          var filteredCurrent = [];
+          var seen = {};
+          var curList = working[param.id] || [];
+          for (var c = 0; c < curList.length; c++) {
+            var oid = curList[c];
+            if (validMap[oid] && !seen[oid]) {
+              seen[oid] = true;
+              filteredCurrent.push(oid);
+            }
+          }
+
+          if (param.selectionMode === 'single') {
+            if (param.options.length === 0) {
+              normalized = [];
+            } else if (filteredCurrent.length > 0) {
+              normalized = [filteredCurrent[0]];
+            } else {
+              var validDef = null;
+              var defs = param.defaultValue || [];
+              for (var d = 0; d < defs.length; d++) {
+                if (validMap[defs[d]]) {
+                  validDef = defs[d];
+                  break;
+                }
+              }
+              normalized = [validDef || param.options[0].id];
+            }
+          } else if (hasFullLegacyVyrobnaOptions(param)) {
+            var comp = normalizeVyrobnaCompositeSelection(filteredCurrent);
+            normalized = [];
+            for (var x = 0; x < comp.length; x++) {
+              if (validMap[comp[x]]) normalized.push(comp[x]);
+            }
+          } else {
+            normalized = filteredCurrent;
+          }
+        }
+
+        if (!arraysEqual(working[param.id] || [], normalized)) {
+          changed = true;
+        }
+        next[param.id] = normalized;
+      }
+
+      working = next;
+      if (!changed) break;
+    }
+
+    return working;
+  }
+
+  function someMatch(allowed, selected) {
+    for (var i = 0; i < allowed.length; i++) {
+      if (selected.indexOf(allowed[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  function matchesFilterConfig(item, values, schema) {
+    var itemFv = item.filterValues || {};
+    for (var i = 0; i < schema.length; i++) {
+      var param = schema[i];
+      var visible = isParamVisible(param, values, schema);
+      var selected = visible ? (values[param.id] || []) : [];
+      var itemAllowed = itemFv[param.id] || [];
+
+      if (param.emptyItemBehavior === 'none') {
+        if (itemAllowed.length === 0) {
+          if (selected.length > 0) return false;
+        } else if (!someMatch(itemAllowed, selected)) {
+          return false;
+        }
+      } else {
+        if (itemAllowed.length > 0) {
+          if (selected.length === 0 || !someMatch(itemAllowed, selected)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  var state = {
+    theme: PAYLOAD.theme === 'dark' ? 'dark' : 'light',
+    filterValues: normalizeFilterValues(PAYLOAD.initialFilterValues || {}, PAYLOAD.filterSchema || []),
+    checkedMap: {},
+    itemNotes: {},
+    searchQuery: '',
+    statusFilter: 'ALL',
+    collapsedPhases: {},
+    editingNoteId: null,
+    noteDraft: ''
+  };
+
+  var initChecked = PAYLOAD.initialCheckedIds || [];
+  for (var ci = 0; ci < initChecked.length; ci++) {
+    state.checkedMap[initChecked[ci]] = true;
+  }
+  var initNotes = PAYLOAD.initialItemNotes || {};
+  for (var nk in initNotes) {
+    if (Object.prototype.hasOwnProperty.call(initNotes, nk) && initNotes[nk]) {
+      state.itemNotes[nk] = String(initNotes[nk]);
+    }
+  }
+
+  var ICONS = {
+    rotate: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>',
+    sun: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+    moon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+    check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    chevDown: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    chevRight: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+    note: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+  };
+
+  function getOptionLabel(param, optId, fallback) {
+    for (var i = 0; i < param.options.length; i++) {
+      if (param.options[i].id === optId) return param.options[i].label;
+    }
+    return fallback;
+  }
+
+  function renderParamControl(param) {
+    var selected = state.filterValues[param.id] || [];
+    if (hasFullLegacyVyrobnaOptions(param)) {
+      var hasFve = selected.indexOf('FVE') !== -1;
+      var hasZue = selected.indexOf('ZUE') !== -1;
+      var hasFveAndZue = hasFve && hasZue;
+      var hasKgj = selected.indexOf('KGJ_SYNCHRONNI') !== -1 ||
+        selected.indexOf('KGJ_KOMBINACE') !== -1 ||
+        selected.indexOf('KGJ_NESYNCHRONNI') !== -1;
+      var kgjCombined = hasKgj && (hasFve || hasZue);
+      var kgjPrimaryType = kgjCombined ? 'KGJ_KOMBINACE' : 'KGJ_SYNCHRONNI';
+      var kgjPrimaryLabel = kgjCombined ? 'Kombinace' : 'Synchronní';
+
+      var extraOpts = [];
+      for (var i = 0; i < param.options.length; i++) {
+        if (!LEGACY_VYROBNA_SET[param.options[i].id]) {
+          extraOpts.push(param.options[i]);
+        }
+      }
+
+      var html = '<span class="field-label">' + esc(param.label) + '</span>';
+      html += '<div class="vyrobna-type-list">';
+      html += '<button type="button" class="choice-btn ' + (hasFve ? 'selected' : '') + '" aria-pressed="' + hasFve + '" data-action="vyrobna-main" data-param-id="' + esc(param.id) + '" data-choice="FVE">' + esc(getOptionLabel(param, 'FVE', 'FVE')) + '</button>';
+      html += '<button type="button" class="choice-btn ' + (hasZue ? 'selected' : '') + '" aria-pressed="' + hasZue + '" data-action="vyrobna-main" data-param-id="' + esc(param.id) + '" data-choice="ZUE">' + esc(getOptionLabel(param, 'ZUE', 'ZUE')) + '</button>';
+      html += '<button type="button" class="choice-btn ' + (hasKgj ? 'selected' : '') + '" aria-pressed="' + hasKgj + '" data-action="vyrobna-main" data-param-id="' + esc(param.id) + '" data-choice="KGJ">KGJ / bioplyn / diesel</button>';
+      for (var e = 0; e < extraOpts.length; e++) {
+        var eo = extraOpts[e];
+        var eoActive = selected.indexOf(eo.id) !== -1;
+        html += '<button type="button" class="choice-btn ' + (eoActive ? 'selected' : '') + '" aria-pressed="' + eoActive + '" data-action="multi-opt" data-param-id="' + esc(param.id) + '" data-opt-id="' + esc(eo.id) + '" title="' + esc(eo.hint || '') + '">' + esc(eo.label) + '</button>';
+      }
+      html += '</div>';
+
+      if (hasFveAndZue) {
+        var spolSel = selected.indexOf('FVE_ZUE_SPOLECNY') !== -1;
+        var samoSel = selected.indexOf('FVE_ZUE_SAMOSTATNE') !== -1;
+        html += '<div class="vyrobna-subtype-wrap">';
+        html += '<span class="field-label">Zapojení FVE + ZUE</span>';
+        html += '<div class="segmented-2">';
+        html += '<button type="button" class="choice-btn ' + (spolSel ? 'selected' : '') + '" data-action="vyrobna-fve-zue" data-param-id="' + esc(param.id) + '" data-opt-id="FVE_ZUE_SPOLECNY">Společný střídač</button>';
+        html += '<button type="button" class="choice-btn ' + (samoSel ? 'selected' : '') + '" data-action="vyrobna-fve-zue" data-param-id="' + esc(param.id) + '" data-opt-id="FVE_ZUE_SAMOSTATNE">Samostatně</button>';
+        html += '</div></div>';
+      }
+
+      if (hasKgj) {
+        var kgjPrimSel = selected.indexOf(kgjPrimaryType) !== -1;
+        var kgjNesSel = selected.indexOf('KGJ_NESYNCHRONNI') !== -1;
+        html += '<div class="vyrobna-subtype-wrap">';
+        html += '<span class="field-label">Typ generátoru</span>';
+        html += '<div class="segmented-2">';
+        html += '<button type="button" class="choice-btn ' + (kgjPrimSel ? 'selected' : '') + '" data-action="vyrobna-kgj" data-param-id="' + esc(param.id) + '" data-opt-id="' + esc(kgjPrimaryType) + '">' + esc(kgjPrimaryLabel) + '</button>';
+        html += '<button type="button" class="choice-btn ' + (kgjNesSel ? 'selected' : '') + '" data-action="vyrobna-kgj" data-param-id="' + esc(param.id) + '" data-opt-id="KGJ_NESYNCHRONNI">Nesynchronní</button>';
+        html += '</div></div>';
+      }
+
+      return html;
+    }
+
+    if (param.selectionMode === 'single') {
+      var gridClass = param.options.length === 3 ? 'choice-grid-3' : param.options.length === 2 ? 'segmented-2' : 'segmented-grid-2';
+      var out = '<span class="field-label">' + esc(param.label) + '</span>';
+      out += '<div class="' + gridClass + '">';
+      for (var s = 0; s < param.options.length; s++) {
+        var opt = param.options[s];
+        var isSel = selected.indexOf(opt.id) !== -1;
+        out += '<button type="button" class="choice-btn ' + (isSel ? 'selected' : '') + '" title="' + esc(opt.hint || '') + '" data-action="single-opt" data-param-id="' + esc(param.id) + '" data-opt-id="' + esc(opt.id) + '">' + esc(opt.label) + '</button>';
+      }
+      out += '</div>';
+      return out;
+    }
+
+    var multiOut = '<span class="field-label">' + esc(param.label) + '</span>';
+    multiOut += '<div class="multi-choice-grid">';
+    for (var m = 0; m < param.options.length; m++) {
+      var mopt = param.options[m];
+      var mSel = selected.indexOf(mopt.id) !== -1;
+      var wideClass = param.options.length % 2 === 1 && m === param.options.length - 1 ? ' choice-btn-wide' : '';
+      multiOut += '<button type="button" class="choice-btn' + wideClass + ' ' + (mSel ? 'selected' : '') + '" aria-pressed="' + mSel + '" title="' + esc(mopt.hint || '') + '" data-action="multi-opt" data-param-id="' + esc(param.id) + '" data-opt-id="' + esc(mopt.id) + '">' + esc(mopt.label) + '</button>';
+    }
+    multiOut += '</div>';
+    return multiOut;
+  }
+
+  function renderThemeButton() {
+    var btn = document.getElementById('export-theme-btn');
+    if (!btn) return;
+    var isDark = state.theme === 'dark';
+    btn.innerHTML = isDark ? ICONS.sun : ICONS.moon;
+    btn.setAttribute('aria-pressed', String(isDark));
+    btn.title = isDark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim';
+    document.documentElement.dataset.theme = state.theme;
+  }
+
+  function renderConfig() {
+    var body = document.getElementById('export-config-body');
+    if (!body) return;
+
+    var schema = PAYLOAD.filterSchema || [];
+    var visibleParams = [];
+    for (var i = 0; i < schema.length; i++) {
+      if (isParamVisible(schema[i], state.filterValues, schema)) {
+        visibleParams.push(schema[i]);
+      }
+    }
+
+    var html = '<div class="export-contact-subtitle"><span class="export-contact-dot"></span><span>' + esc(PAYLOAD.contactName) + '</span></div>';
+
+    if (visibleParams.length === 0) {
+      html += '<p class="field-hint">Pro tento kontakt nejsou nastaveny žádné filtry.</p>';
+      body.innerHTML = html;
+      return;
+    }
+
+    var blocks = [];
+    for (var v = 0; v < visibleParams.length; v++) {
+      var p = visibleParams[v];
+      var sec = (p.sectionTitle || '').trim();
+      var prevBlock = blocks.length > 0 ? blocks[blocks.length - 1] : null;
+      if (sec && prevBlock && prevBlock.sectionTitle === sec) {
+        prevBlock.params.push(p);
+      } else {
+        blocks.push({ sectionTitle: sec, params: [p] });
+      }
+    }
+
+    for (var b = 0; b < blocks.length; b++) {
+      var block = blocks[b];
+      if (block.sectionTitle) {
+        html += '<div class="field-group">';
+        html += '<span class="field-label">' + esc(block.sectionTitle) + '</span>';
+        html += '<div class="vyrobna-subpanel">';
+        for (var bp = 0; bp < block.params.length; bp++) {
+          if (bp > 0) html += '<div class="vyrobna-subtype-wrap">';
+          html += renderParamControl(block.params[bp]);
+          if (bp > 0) html += '</div>';
+        }
+        html += '</div></div>';
+      } else {
+        html += '<div class="field-group">' + renderParamControl(block.params[0]) + '</div>';
+      }
+    }
+
+    body.innerHTML = html;
+  }
+
+  function renderChecklist() {
+    var schema = PAYLOAD.filterSchema || [];
+    var groups = PAYLOAD.groups || [];
+    var groupSet = {};
+    for (var g = 0; g < groups.length; g++) {
+      groupSet[groups[g].id] = true;
+    }
+
+    var matching = [];
+    for (var i = 0; i < PAYLOAD.items.length; i++) {
+      var item = PAYLOAD.items[i];
+      if (groupSet[item.phase] && matchesFilterConfig(item, state.filterValues, schema)) {
+        matching.push(item);
+      }
+    }
+
+    var completedCount = 0;
+    for (var m = 0; m < matching.length; m++) {
+      if (state.checkedMap[matching[m].id]) completedCount++;
+    }
+    var totalCount = matching.length;
+    var pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+    var progressEl = document.getElementById('export-progress-root');
+    if (progressEl) {
+      progressEl.innerHTML =
+        '<div class="progress-track" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="progress-fill ' + (pct === 100 && totalCount > 0 ? 'complete' : '') + '" style="width:' + pct + '%"></div>' +
+        '</div>' +
+        '<span class="progress-fraction">' + completedCount + '/' + totalCount + ' · ' + pct + ' %</span>';
+    }
+
+    var pillsEl = document.getElementById('export-pills-root');
+    if (pillsEl) {
+      pillsEl.innerHTML =
+        '<button type="button" class="filter-pill ' + (state.statusFilter === 'ALL' ? 'active' : '') + '" data-action="status-filter" data-status="ALL">Vše <span class="count">' + totalCount + '</span></button>' +
+        '<button type="button" class="filter-pill ' + (state.statusFilter === 'TODO' ? 'active' : '') + '" data-action="status-filter" data-status="TODO">Zbývá <span class="count">' + (totalCount - completedCount) + '</span></button>' +
+        '<button type="button" class="filter-pill ' + (state.statusFilter === 'DONE' ? 'active' : '') + '" data-action="status-filter" data-status="DONE">Hotovo <span class="count">' + completedCount + '</span></button>';
+    }
+
+    var q = state.searchQuery.trim().toLowerCase();
+    var filtered = [];
+    for (var f = 0; f < matching.length; f++) {
+      var fi = matching[f];
+      var isDone = !!state.checkedMap[fi.id];
+      if (state.statusFilter === 'TODO' && isDone) continue;
+      if (state.statusFilter === 'DONE' && !isDone) continue;
+      if (q) {
+        var noteTxt = (state.itemNotes[fi.id] || '').toLowerCase();
+        if (fi.title.toLowerCase().indexOf(q) === -1 && noteTxt.indexOf(q) === -1) continue;
+      }
+      filtered.push(fi);
+    }
+
+    var phasesEl = document.getElementById('export-phases-root');
+    if (!phasesEl) return;
+
+    if (filtered.length === 0) {
+      phasesEl.innerHTML = '<div class="surface-card empty-state"><p>Nic nenalezeno.</p></div>';
+      return;
+    }
+
+    var html = '<div class="phases-stack">';
+    for (var gi = 0; gi < groups.length; gi++) {
+      var grp = groups[gi];
+      var phaseItems = [];
+      for (var pi = 0; pi < filtered.length; pi++) {
+        if (filtered[pi].phase === grp.id) phaseItems.push(filtered[pi]);
+      }
+      if (phaseItems.length === 0) continue;
+
+      var allPhaseMatching = [];
+      var doneInPhase = 0;
+      for (var pm = 0; pm < matching.length; pm++) {
+        if (matching[pm].phase === grp.id) {
+          allPhaseMatching.push(matching[pm]);
+          if (state.checkedMap[matching[pm].id]) doneInPhase++;
+        }
+      }
+      var phaseAllDone = allPhaseMatching.length > 0 && doneInPhase === allPhaseMatching.length;
+      var isCollapsed = !!state.collapsedPhases[grp.id];
+
+      html += '<div class="phase-block">';
+      html += '<button type="button" class="phase-header ' + (isCollapsed ? 'collapsed' : '') + '" data-action="toggle-phase" data-phase-id="' + esc(grp.id) + '">';
+      html += '<div class="phase-header-left">';
+      html += '<span class="phase-step-num ' + (phaseAllDone ? 'done' : '') + '">' + (phaseAllDone ? ICONS.check : (gi + 1)) + '</span>';
+      html += '<h3 class="phase-title">' + esc(grp.title) + '</h3>';
+      html += '</div>';
+      html += '<div class="phase-header-right">';
+      html += '<span class="phase-count-pill ' + (phaseAllDone ? 'done' : '') + '">' + doneInPhase + '/' + allPhaseMatching.length + '</span>';
+      html += isCollapsed ? ICONS.chevRight : ICONS.chevDown;
+      html += '</div></button>';
+
+      if (!isCollapsed) {
+        html += '<div class="items-list">';
+        for (var ii = 0; ii < phaseItems.length; ii++) {
+          var it = phaseItems[ii];
+          var checked = !!state.checkedMap[it.id];
+          var savedNote = state.itemNotes[it.id] || '';
+          var isEditingNote = state.editingNoteId === it.id;
+
+          html += '<div class="checklist-row ' + (checked ? 'is-checked' : '') + '">';
+          html += '<button type="button" role="checkbox" aria-checked="' + checked + '" aria-label="' + esc(it.title) + '" class="custom-checkbox ' + (checked ? 'checked' : '') + '" data-action="toggle-check" data-item-id="' + esc(it.id) + '">' + (checked ? ICONS.check : '') + '</button>';
+          html += '<div class="item-content">';
+          html += '<div class="item-top-line">';
+          html += '<span class="item-title" data-action="toggle-check" data-item-id="' + esc(it.id) + '">' + esc(it.title) + '</span>';
+          html += '<div class="item-actions no-print">';
+          html += '<button type="button" class="icon-btn sm" data-action="start-note" data-item-id="' + esc(it.id) + '" title="' + (savedNote ? 'Upravit poznámku' : 'Poznámka') + '">' + ICONS.note + '</button>';
+          html += '</div></div>';
+
+          if (isEditingNote) {
+            html += '<div class="item-note-box no-print">';
+            html += '<input type="text" id="export-note-input" value="' + esc(state.noteDraft) + '" placeholder="Poznámka…" data-item-id="' + esc(it.id) + '" />';
+            html += '<button type="button" class="btn btn-primary btn-sm" data-action="save-note" data-item-id="' + esc(it.id) + '">Uložit</button>';
+            html += '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-note">Zrušit</button>';
+            html += '</div>';
+          } else if (savedNote) {
+            html += '<div class="item-note-saved" data-action="start-note" data-item-id="' + esc(it.id) + '" title="Kliknutím upravíte poznámku">' + esc(savedNote) + '</div>';
+          }
+
+          html += '</div></div>';
+        }
+        html += '</div>';
+      }
+
+      html += '</div>';
+    }
+    html += '</div>';
+    phasesEl.innerHTML = html;
+
+    if (state.editingNoteId) {
+      var noteInput = document.getElementById('export-note-input');
+      if (noteInput) {
+        noteInput.focus();
+        var valLen = noteInput.value.length;
+        noteInput.setSelectionRange(valLen, valLen);
+      }
+    }
+  }
+
+  function updateFilterValues(nextRaw) {
+    state.filterValues = normalizeFilterValues(nextRaw, PAYLOAD.filterSchema || []);
+    renderConfig();
+    renderChecklist();
+  }
+
+  document.addEventListener('click', function (e) {
+    var target = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
+    if (!target) return;
+    var action = target.getAttribute('data-action');
+    var paramId = target.getAttribute('data-param-id');
+    var optId = target.getAttribute('data-opt-id');
+    var itemId = target.getAttribute('data-item-id');
+    var phaseId = target.getAttribute('data-phase-id');
+
+    if (action === 'toggle-theme') {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      renderThemeButton();
+      return;
+    }
+
+    if (action === 'reset-config') {
+      state.filterValues = normalizeFilterValues(PAYLOAD.defaultFilterValues || {}, PAYLOAD.filterSchema || []);
+      renderConfig();
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'single-opt' && paramId && optId) {
+      var nextS = Object.assign({}, state.filterValues);
+      nextS[paramId] = [optId];
+      updateFilterValues(nextS);
+      return;
+    }
+
+    if (action === 'multi-opt' && paramId && optId) {
+      var curM = state.filterValues[paramId] || [];
+      var nextM = curM.indexOf(optId) !== -1
+        ? curM.filter(function (x) { return x !== optId; })
+        : curM.concat([optId]);
+      var objM = Object.assign({}, state.filterValues);
+      objM[paramId] = nextM;
+      updateFilterValues(objM);
+      return;
+    }
+
+    if (action === 'vyrobna-main' && paramId) {
+      var choice = target.getAttribute('data-choice');
+      var curV = (state.filterValues[paramId] || []).slice();
+      var hasFve = curV.indexOf('FVE') !== -1;
+      var hasZue = curV.indexOf('ZUE') !== -1;
+      var hasKgj = curV.indexOf('KGJ_SYNCHRONNI') !== -1 ||
+        curV.indexOf('KGJ_KOMBINACE') !== -1 ||
+        curV.indexOf('KGJ_NESYNCHRONNI') !== -1;
+      var nextV = curV.slice();
+
+      if (choice === 'FVE') {
+        nextV = hasFve ? nextV.filter(function (x) { return x !== 'FVE'; }) : nextV.concat(['FVE']);
+      } else if (choice === 'ZUE') {
+        nextV = hasZue ? nextV.filter(function (x) { return x !== 'ZUE'; }) : nextV.concat(['ZUE']);
+      } else if (choice === 'KGJ') {
+        if (hasKgj) {
+          nextV = nextV.filter(function (x) { return KGJ_IDS.indexOf(x) === -1; });
+        } else {
+          nextV = nextV.concat([hasFve || hasZue ? 'KGJ_KOMBINACE' : 'KGJ_SYNCHRONNI']);
+        }
+      }
+      var objV = Object.assign({}, state.filterValues);
+      objV[paramId] = nextV;
+      updateFilterValues(objV);
+      return;
+    }
+
+    if (action === 'vyrobna-fve-zue' && paramId && optId) {
+      var curFz = (state.filterValues[paramId] || []).filter(function (x) {
+        return x !== 'FVE_ZUE_SPOLECNY' && x !== 'FVE_ZUE_SAMOSTATNE';
+      });
+      curFz.push(optId);
+      var objFz = Object.assign({}, state.filterValues);
+      objFz[paramId] = curFz;
+      updateFilterValues(objFz);
+      return;
+    }
+
+    if (action === 'vyrobna-kgj' && paramId && optId) {
+      var curK = (state.filterValues[paramId] || []).filter(function (x) {
+        return KGJ_IDS.indexOf(x) === -1;
+      });
+      curK.push(optId);
+      var objK = Object.assign({}, state.filterValues);
+      objK[paramId] = curK;
+      updateFilterValues(objK);
+      return;
+    }
+
+    if (action === 'status-filter') {
+      state.statusFilter = target.getAttribute('data-status') || 'ALL';
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'toggle-phase' && phaseId) {
+      state.collapsedPhases[phaseId] = !state.collapsedPhases[phaseId];
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'toggle-check' && itemId) {
+      if (state.checkedMap[itemId]) {
+        delete state.checkedMap[itemId];
+      } else {
+        state.checkedMap[itemId] = true;
+      }
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'start-note' && itemId) {
+      state.editingNoteId = itemId;
+      state.noteDraft = state.itemNotes[itemId] || '';
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'save-note' && itemId) {
+      var inp = document.getElementById('export-note-input');
+      var trimmed = (inp ? inp.value : state.noteDraft).trim();
+      if (trimmed) {
+        state.itemNotes[itemId] = trimmed;
+      } else {
+        delete state.itemNotes[itemId];
+      }
+      state.editingNoteId = null;
+      state.noteDraft = '';
+      renderChecklist();
+      return;
+    }
+
+    if (action === 'cancel-note') {
+      state.editingNoteId = null;
+      state.noteDraft = '';
+      renderChecklist();
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t) return;
+    if (t.id === 'input-search-checklist') {
+      state.searchQuery = t.value || '';
+      renderChecklist();
+    } else if (t.id === 'export-note-input') {
+      state.noteDraft = t.value || '';
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (!t || t.id !== 'export-note-input') return;
+    var itemId = t.getAttribute('data-item-id');
+    if (e.key === 'Enter' && itemId) {
+      e.preventDefault();
+      var trimmed = (t.value || '').trim();
+      if (trimmed) {
+        state.itemNotes[itemId] = trimmed;
+      } else {
+        delete state.itemNotes[itemId];
+      }
+      state.editingNoteId = null;
+      state.noteDraft = '';
+      renderChecklist();
+    } else if (e.key === 'Escape') {
+      state.editingNoteId = null;
+      state.noteDraft = '';
+      renderChecklist();
+    }
+  });
+
+  var resetBtn = document.getElementById('btn-reset-configurator');
+  if (resetBtn) {
+    resetBtn.innerHTML = ICONS.rotate;
+  }
+  renderThemeButton();
+  renderConfig();
+  renderChecklist();
+})();
+`;
+
+  return `<!doctype html>
+<html lang="cs" data-theme="${safeTheme}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(safeName)} · Podmínky připojení</title>
+    <style>${cleanCss}
+${standaloneCss}</style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <main class="main-container">
+        <div class="workspace-grid">
+          <aside class="surface-card config-sticky" aria-label="Konfigurátor zdroje">
+            <div class="card-header">
+              <h2 class="card-title">Parametry zdroje</h2>
+              <div class="export-header-actions no-print">
+                <button
+                  id="export-theme-btn"
+                  type="button"
+                  class="icon-btn"
+                  data-action="toggle-theme"
+                  aria-label="Přepnout motiv"
+                ></button>
+                <button
+                  id="btn-reset-configurator"
+                  type="button"
+                  class="icon-btn"
+                  data-action="reset-config"
+                  title="Obnovit výchozí"
+                  aria-label="Obnovit výchozí"
+                ></button>
+              </div>
+            </div>
+            <div class="card-body" id="export-config-body"></div>
+          </aside>
+
+          <section aria-label="Checklist připojení">
+            <div class="summary-banner sticky-progress">
+              <div class="progress-section" id="export-progress-root"></div>
+            </div>
+
+            <div class="checklist-toolbar">
+              <div class="search-box">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input
+                  id="input-search-checklist"
+                  type="search"
+                  placeholder="Hledat…"
+                />
+              </div>
+              <div class="filter-pills" id="export-pills-root" role="tablist" aria-label="Filtr"></div>
+            </div>
+
+            <div id="export-phases-root"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script>${clientScript}</script>
+  </body>
+</html>`;
+}
+
+export function downloadStandaloneContactHtml(params: ExportContactHtmlParams): string {
+  const html = generateStandaloneContactHtml(params);
+  const filename = buildContactExportFilename(params.contactName);
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}

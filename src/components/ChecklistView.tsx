@@ -9,14 +9,16 @@ import {
 } from 'lucide-react';
 import {
   type ChecklistItemTemplate,
-  matchesPlantConfig,
+  type FilterParamDefinition,
+  type FilterValues,
+  matchesFilterConfig,
   type PhaseGroup,
   type PhaseId,
-  type PlantConfig,
 } from '../types';
 
 interface ChecklistViewProps {
-  config: PlantConfig;
+  filterSchema: FilterParamDefinition[];
+  filterValues: FilterValues;
   groups: PhaseGroup[];
   allItems: ChecklistItemTemplate[];
   checkedIds: string[];
@@ -30,7 +32,8 @@ interface ChecklistViewProps {
 type StatusFilter = 'ALL' | 'TODO' | 'DONE';
 
 export const ChecklistView: React.FC<ChecklistViewProps> = ({
-  config,
+  filterSchema,
+  filterValues,
   groups,
   allItems,
   checkedIds,
@@ -50,9 +53,12 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
 
   const matchingItems = useMemo(() => {
     return allItems
-      .filter((item) => groupIdSet.has(item.phase) && matchesPlantConfig(item, config))
+      .filter(
+        (item) =>
+          groupIdSet.has(item.phase) && matchesFilterConfig(item, filterValues, filterSchema)
+      )
       .sort((a, b) => a.order - b.order);
-  }, [allItems, config, groupIdSet]);
+  }, [allItems, filterValues, filterSchema, groupIdSet]);
 
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
 

@@ -6,6 +6,7 @@ import {
   FolderPlus,
   GripVertical,
   KeyRound,
+  Layers,
   LogOut,
   Plus,
   Search,
@@ -16,31 +17,24 @@ import {
 } from 'lucide-react';
 import {
   type ChecklistItemTemplate,
-  CUSTOMER_TYPES,
-  type CustomerType,
+  type FilterParamDefinition,
+  type FilterValues,
+  getItemFilterValues,
   type PhaseGroup,
   type PhaseId,
-  PI_RANGES,
-  type PiRange,
-  RP_RANGES,
-  type RpRange,
-  RV_RANGES,
-  type RvRange,
-  VOLTAGE_LEVELS,
-  type VoltageLevel,
-  VYROBNA_TYPES,
-  type VyrobnaType,
-  YES_NO_OPTIONS,
-  type YesNo,
+  splitFilterValuesForDefaultContact,
 } from '../types';
 import type { AdminRole } from '../services/adminAuthService';
 
 interface TemplateDatabaseViewProps {
+  contactName: string;
+  filterSchema: FilterParamDefinition[];
   groups: PhaseGroup[];
   items: ChecklistItemTemplate[];
   adminRole: AdminRole;
   editingInitialItem: ChecklistItemTemplate | null;
   onClearInitialEdit: () => void;
+  onOpenFilterEditor: () => void;
   onSaveItem: (item: ChecklistItemTemplate, isNew: boolean) => Promise<void>;
   onDeleteItem: (id: string) => Promise<void>;
   onReorderItems: (updates: { id: string; phase: PhaseId; order: number }[]) => Promise<void>;
@@ -68,12 +62,29 @@ function getNextOrderInPhase(
   return Math.min(maxOrder + 10, 100000);
 }
 
+function groupParamsBySection(schema: FilterParamDefinition[]) {
+  const blocks: { sectionTitle: string; params: FilterParamDefinition[] }[] = [];
+  for (const param of schema) {
+    const sec = (param.sectionTitle || '').trim();
+    const prev = blocks.length > 0 ? blocks[blocks.length - 1] : null;
+    if (sec && prev && prev.sectionTitle === sec) {
+      prev.params.push(param);
+    } else {
+      blocks.push({ sectionTitle: sec, params: [param] });
+    }
+  }
+  return blocks;
+}
+
 export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
+  contactName,
+  filterSchema,
   groups,
   items,
   adminRole,
   editingInitialItem,
   onClearInitialEdit,
+  onOpenFilterEditor,
   onSaveItem,
   onDeleteItem,
   onReorderItems,
@@ -86,16 +97,17 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
   const [phaseFilter, setPhaseFilter] = useState<string>('ALL');
   const [showFilters, setShowFilters] = useState(false);
 
-  const [filterCustomerTypes, setFilterCustomerTypes] = useState<CustomerType[]>([]);
-  const [filterVoltages, setFilterVoltages] = useState<VoltageLevel[]>([]);
-  const [filterPiRanges, setFilterPiRanges] = useState<PiRange[]>([]);
-  const [filterRvRanges, setFilterRvRanges] = useState<RvRange[]>([]);
-  const [filterRpRanges, setFilterRpRanges] = useState<RpRange[]>([]);
-  const [filterSvr, setFilterSvr] = useState<YesNo[]>([]);
-  const [filterVyrobnaTypes, setFilterVyrobnaTypes] = useState<VyrobnaType[]>([]);
+  const [filterTagMap, setFilterTagMap] = useState<FilterValues>({});
 
   const [collapsedPhases, setCollapsedPhases] = useState<Record<string, boolean>>({});
-  const [modalItem, setModalItem] = useState<ChecklistItemTemplate | null>(editingInitialItem);
+  const [modalItem, setModalItem] = useState<ChecklistItemTemplate | null>(() =>
+    editingInitialItem
+      ? {
+          ...editingInitialItem,
+          filterValues: { ...getItemFilterValues(editingInitialItem) },
+        }
+      : null
+  );
   const [originalPhase, setOriginalPhase] = useState<PhaseId | null>(
     editingInitialItem ? editingInitialItem.phase : null
   );
@@ -113,35 +125,65 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
 
   React.useEffect(() => {
     if (editingInitialItem) {
-      setModalItem({ ...editingInitialItem });
+      setModalItem({
+        ...editingInitialItem,
+        filterValues: { ...getItemFilterValues(editingInitialItem) },
+      });
       setOriginalPhase(editingInitialItem.phase);
       setIsNewModal(false);
       onClearInitialEdit();
     }
   }, [editingInitialItem, onClearInitialEdit]);
 
-  const activeTagFilterCount =
-    filterCustomerTypes.length +
-    filterVoltages.length +
-    filterPiRanges.length +
-    filterRvRanges.length +
-    filterRpRanges.length +
-    filterSvr.length +
-    filterVyrobnaTypes.length;
+  const schemaBlocks = useMemo(() => groupParamsBySection(filterSchema), [filterSchema]);
+
+  const activeTagFilterCount = useMemo(() => {
+    let count = 0;
+    for (const param of filterSchema) {
+      const validIds = new Set(param.options.map((o) => o.id));
+      for (const optId of filterTagMap[param.id] ?? []) {
+        if (validIds.has(optId)) count += 1;
+      }
+    }
+    return count;
+  }, [filterSchema, filterTagMap]);
 
   const hasActiveFilter = search.trim().length > 0 || activeTagFilterCount > 0;
 
-  const toggleInArray = <T extends string>(arr: T[], val: T): T[] =>
-    arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val];
+  const toggleFilterTag = (paramId: string, optId: string) => {
+    setFilterTagMap((prev) => {
+      const cur = prev[paramId] ?? [];
+      const next = cur.includes(optId) ? cur.filter((x) => x !== optId) : [...cur, optId];
+      if (next.length === 0) {
+        const copy = { ...prev };
+        delete copy[paramId];
+        return copy;
+      }
+      return { ...prev, [paramId]: next };
+    });
+  };
+
+  const toggleModalFilterOption = (paramId: string, optId: string) => {
+    if (!modalItem) return;
+    const currentFv = modalItem.filterValues ?? getItemFilterValues(modalItem);
+    const curArr = currentFv[paramId] ?? [];
+    const nextArr = curArr.includes(optId)
+      ? curArr.filter((x) => x !== optId)
+      : [...curArr, optId];
+    const nextFv = { ...currentFv };
+    if (nextArr.length > 0) {
+      nextFv[paramId] = nextArr;
+    } else {
+      delete nextFv[paramId];
+    }
+    setModalItem({
+      ...modalItem,
+      filterValues: nextFv,
+    });
+  };
 
   const clearTagFilters = () => {
-    setFilterCustomerTypes([]);
-    setFilterVoltages([]);
-    setFilterPiRanges([]);
-    setFilterRvRanges([]);
-    setFilterRpRanges([]);
-    setFilterSvr([]);
-    setFilterVyrobnaTypes([]);
+    setFilterTagMap({});
   };
 
   const filteredItems = useMemo(() => {
@@ -151,69 +193,28 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         if (phaseFilter !== 'ALL' && item.phase !== phaseFilter) return false;
         if (q && !item.title.toLowerCase().includes(q)) return false;
 
-        if (
-          filterCustomerTypes.length > 0 &&
-          item.customerTypes.length > 0 &&
-          !item.customerTypes.some((c) => filterCustomerTypes.includes(c))
-        ) {
-          return false;
-        }
-        if (
-          filterVoltages.length > 0 &&
-          item.voltages.length > 0 &&
-          !item.voltages.some((v) => filterVoltages.includes(v))
-        ) {
-          return false;
-        }
-        if (
-          filterPiRanges.length > 0 &&
-          item.piRanges.length > 0 &&
-          !item.piRanges.some((p) => filterPiRanges.includes(p))
-        ) {
-          return false;
-        }
-        if (
-          filterRvRanges.length > 0 &&
-          item.rvRanges.length > 0 &&
-          !item.rvRanges.some((r) => filterRvRanges.includes(r))
-        ) {
-          return false;
-        }
-        if (
-          filterRpRanges.length > 0 &&
-          item.rpRanges.length > 0 &&
-          !item.rpRanges.some((r) => filterRpRanges.includes(r))
-        ) {
-          return false;
-        }
-        if (
-          filterSvr.length > 0 &&
-          item.svrFilter.length > 0 &&
-          !item.svrFilter.some((s) => filterSvr.includes(s))
-        ) {
-          return false;
-        }
-        if (
-          filterVyrobnaTypes.length > 0 &&
-          !item.vyrobnaTypes.some((t) => filterVyrobnaTypes.includes(t))
-        ) {
-          return false;
+        const itemFv = getItemFilterValues(item);
+        for (const param of filterSchema) {
+          const validIds = new Set(param.options.map((o) => o.id));
+          const selected = (filterTagMap[param.id] ?? []).filter((id) => validIds.has(id));
+          if (selected.length === 0) continue;
+
+          const itemAllowed = itemFv[param.id] ?? [];
+          if (param.emptyItemBehavior === 'none') {
+            if (!itemAllowed.some((v) => selected.includes(v))) {
+              return false;
+            }
+          } else if (
+            itemAllowed.length > 0 &&
+            !itemAllowed.some((v) => selected.includes(v))
+          ) {
+            return false;
+          }
         }
         return true;
       })
       .sort((a, b) => a.order - b.order);
-  }, [
-    items,
-    search,
-    phaseFilter,
-    filterCustomerTypes,
-    filterVoltages,
-    filterPiRanges,
-    filterRvRanges,
-    filterRpRanges,
-    filterSvr,
-    filterVyrobnaTypes,
-  ]);
+  }, [items, search, phaseFilter, filterSchema, filterTagMap]);
 
   const visibleGroups = useMemo(() => {
     return groups.filter((g) => {
@@ -240,8 +241,19 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
       return;
     }
     const nextOrder = getNextOrderInPhase(groups, items, targetPhase);
+
+    const prefillFv: FilterValues = {};
+    for (const param of filterSchema) {
+      const validIds = new Set(param.options.map((o) => o.id));
+      const chosen = (filterTagMap[param.id] ?? []).filter((id) => validIds.has(id));
+      if (chosen.length > 0) {
+        prefillFv[param.id] = chosen;
+      }
+    }
+    const split = splitFilterValuesForDefaultContact(prefillFv);
+
     setModalItem({
-      id: `vlastni-${Date.now().toString(36)}`,
+      id: `vlastni-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       title: '',
       description: '',
       phase: targetPhase,
@@ -249,13 +261,14 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
       reference: '',
       deadlineBadge: '',
       mandatory: true,
-      customerTypes: [...filterCustomerTypes],
-      voltages: [...filterVoltages],
-      piRanges: [...filterPiRanges],
-      rvRanges: [...filterRvRanges],
-      rpRanges: [...filterRpRanges],
-      svrFilter: [...filterSvr],
-      vyrobnaTypes: [...filterVyrobnaTypes],
+      customerTypes: split.customerTypes,
+      voltages: split.voltages,
+      piRanges: split.piRanges,
+      rvRanges: split.rvRanges,
+      rpRanges: split.rpRanges,
+      svrFilter: split.svrFilter,
+      vyrobnaTypes: split.vyrobnaTypes,
+      filterValues: prefillFv,
       createdBy: 'user',
       updatedAtIso: new Date().toISOString(),
     });
@@ -264,7 +277,10 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
   };
 
   const openEditItem = (item: ChecklistItemTemplate) => {
-    setModalItem({ ...item });
+    setModalItem({
+      ...item,
+      filterValues: { ...getItemFilterValues(item) },
+    });
     setOriginalPhase(item.phase);
     setIsNewModal(false);
   };
@@ -283,11 +299,22 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
             )
           : modalItem.order;
 
+      const fv = modalItem.filterValues ?? getItemFilterValues(modalItem);
+      const split = splitFilterValuesForDefaultContact(fv);
+
       await onSaveItem(
         {
           ...modalItem,
           title: modalItem.title.trim(),
           order: nextOrder,
+          customerTypes: split.customerTypes,
+          voltages: split.voltages,
+          rpRanges: split.rpRanges,
+          svrFilter: split.svrFilter,
+          vyrobnaTypes: split.vyrobnaTypes,
+          piRanges: split.piRanges,
+          rvRanges: split.rvRanges,
+          filterValues: fv,
         },
         isNewModal
       );
@@ -421,6 +448,56 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     await onReorderItems(updates);
   };
 
+  const renderFilterBarParam = (param: FilterParamDefinition) => (
+    <div key={param.id} className="filter-row">
+      <span className="filter-row-label">{param.label}</span>
+      <div className="tag-picker">
+        {param.options.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            className={`tag-chip ${(filterTagMap[param.id] ?? []).includes(opt.id) ? 'selected' : ''}`}
+            onClick={() => toggleFilterTag(param.id, opt.id)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const renderModalParam = (param: FilterParamDefinition) => {
+    if (!modalItem) return null;
+    const itemFv = modalItem.filterValues ?? getItemFilterValues(modalItem);
+    const activeSet = new Set(itemFv[param.id] ?? []);
+
+    return (
+      <div key={param.id} className="field-group">
+        <div className="field-label-row">
+          <span className="field-label">{param.label}</span>
+          <span className="field-hint">
+            {param.emptyItemBehavior === 'none' ? 'prázdné = bez výběru' : 'prázdné = vše'}
+          </span>
+        </div>
+        <div className="tag-picker">
+          {param.options.map((opt) => {
+            const active = activeSet.has(opt.id);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`tag-chip ${active ? 'selected' : ''}`}
+                onClick={() => toggleModalFilterOption(param.id, opt.id)}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section aria-label="Databáze podmínek">
       <div className="section-head">
@@ -428,6 +505,10 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
           <h2>
             Podmínky <span className="count">{filteredItems.length}</span>
           </h2>
+          <span className="contact-pill-badge" title={`Aktivní kontakt: ${contactName}`}>
+            <Layers size={12} />
+            {contactName}
+          </span>
           <span
             className={`role-badge ${adminRole === 'superadmin' ? 'superadmin' : ''}`}
             title={
@@ -462,6 +543,18 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
             aria-label="Odhlásit správce"
           >
             <LogOut size={15} />
+          </button>
+
+          <button
+            id="btn-edit-filter-schema"
+            type="button"
+            className="btn btn-secondary"
+            onClick={onOpenFilterEditor}
+            title="Upravit filtrovací parametry tohoto kontaktu"
+          >
+            <SlidersHorizontal size={15} />
+            Upravit filtry
+            <span className="nav-badge">{filterSchema.length}</span>
           </button>
 
           <button
@@ -513,16 +606,18 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
           ))}
         </select>
 
-        <button
-          id="btn-toggle-tag-filters"
-          type="button"
-          className={`btn ${showFilters || activeTagFilterCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setShowFilters((v) => !v)}
-        >
-          <SlidersHorizontal size={14} />
-          Filtry
-          {activeTagFilterCount > 0 && <span className="btn-badge">{activeTagFilterCount}</span>}
-        </button>
+        {filterSchema.length > 0 && (
+          <button
+            id="btn-toggle-tag-filters"
+            type="button"
+            className={`btn ${showFilters || activeTagFilterCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowFilters((v) => !v)}
+          >
+            <SlidersHorizontal size={14} />
+            Filtry
+            {activeTagFilterCount > 0 && <span className="btn-badge">{activeTagFilterCount}</span>}
+          </button>
+        )}
 
         {activeTagFilterCount > 0 && (
           <button
@@ -535,121 +630,17 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         )}
       </div>
 
-      {showFilters && (
+      {showFilters && filterSchema.length > 0 && (
         <div className="surface-card filter-panel">
-          <div className="filter-row">
-            <span className="filter-row-label">Typ odběratele</span>
-            <div className="tag-picker">
-              {CUSTOMER_TYPES.map((ct) => (
-                <button
-                  key={ct.id}
-                  type="button"
-                  className={`tag-chip ${filterCustomerTypes.includes(ct.id) ? 'selected' : ''}`}
-                  onClick={() => setFilterCustomerTypes((prev) => toggleInArray(prev, ct.id))}
-                >
-                  {ct.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="filter-row">
-            <span className="filter-row-label">Napěťová hladina</span>
-            <div className="tag-picker">
-              {VOLTAGE_LEVELS.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  className={`tag-chip ${filterVoltages.includes(v.id) ? 'selected' : ''}`}
-                  onClick={() => setFilterVoltages((prev) => toggleInArray(prev, v.id))}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="filter-row">
-            <span className="filter-row-label">Rp</span>
-            <div className="tag-picker">
-              {RP_RANGES.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={`tag-chip ${filterRpRanges.includes(r.id) ? 'selected' : ''}`}
-                  onClick={() => setFilterRpRanges((prev) => toggleInArray(prev, r.id))}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="filter-row">
-            <span className="filter-row-label">SVR</span>
-            <div className="tag-picker">
-              {YES_NO_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`tag-chip ${filterSvr.includes(opt.id) ? 'selected' : ''}`}
-                  onClick={() => setFilterSvr((prev) => toggleInArray(prev, opt.id))}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="filter-subpanel">
-            <div className="filter-row">
-              <span className="filter-row-label">Typ výrobny</span>
-              <div className="tag-picker">
-                {VYROBNA_TYPES.map((vt) => (
-                  <button
-                    key={vt.id}
-                    type="button"
-                    className={`tag-chip ${filterVyrobnaTypes.includes(vt.id) ? 'selected' : ''}`}
-                    onClick={() => setFilterVyrobnaTypes((prev) => toggleInArray(prev, vt.id))}
-                  >
-                    {vt.label}
-                  </button>
-                ))}
+          {schemaBlocks.map((block, bIdx) =>
+            block.sectionTitle ? (
+              <div key={`${block.sectionTitle}-${bIdx}`} className="filter-subpanel">
+                {block.params.map((param) => renderFilterBarParam(param))}
               </div>
-            </div>
-
-            <div className="filter-row">
-              <span className="filter-row-label">Pi</span>
-              <div className="tag-picker">
-                {PI_RANGES.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`tag-chip ${filterPiRanges.includes(p.id) ? 'selected' : ''}`}
-                    onClick={() => setFilterPiRanges((prev) => toggleInArray(prev, p.id))}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="filter-row">
-              <span className="filter-row-label">Rv</span>
-              <div className="tag-picker">
-                {RV_RANGES.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={`tag-chip ${filterRvRanges.includes(r.id) ? 'selected' : ''}`}
-                    onClick={() => setFilterRvRanges((prev) => toggleInArray(prev, r.id))}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+            ) : (
+              renderFilterBarParam(block.params[0])
+            )
+          )}
         </div>
       )}
 
@@ -923,202 +914,18 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
                 </select>
               </div>
 
-              <div className="field-group">
-                <div className="field-label-row">
-                  <span className="field-label">Typ odběratele</span>
-                  <span className="field-hint">prázdné = vše</span>
-                </div>
-                <div className="tag-picker">
-                  {CUSTOMER_TYPES.map((ct) => {
-                    const active = modalItem.customerTypes.includes(ct.id);
-                    return (
-                      <button
-                        key={ct.id}
-                        type="button"
-                        className={`tag-chip ${active ? 'selected' : ''}`}
-                        onClick={() =>
-                          setModalItem({
-                            ...modalItem,
-                            customerTypes: toggleInArray<CustomerType>(
-                              modalItem.customerTypes,
-                              ct.id
-                            ),
-                          })
-                        }
-                      >
-                        {ct.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="field-group">
-                <div className="field-label-row">
-                  <span className="field-label">Napěťová hladina</span>
-                  <span className="field-hint">prázdné = vše</span>
-                </div>
-                <div className="tag-picker">
-                  {VOLTAGE_LEVELS.map((v) => {
-                    const active = modalItem.voltages.includes(v.id);
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        className={`tag-chip ${active ? 'selected' : ''}`}
-                        onClick={() =>
-                          setModalItem({
-                            ...modalItem,
-                            voltages: toggleInArray<VoltageLevel>(modalItem.voltages, v.id),
-                          })
-                        }
-                      >
-                        {v.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="field-group">
-                <div className="field-label-row">
-                  <span className="field-label">Rp</span>
-                  <span className="field-hint">prázdné = vše</span>
-                </div>
-                <div className="tag-picker">
-                  {RP_RANGES.map((r) => {
-                    const active = modalItem.rpRanges.includes(r.id);
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        className={`tag-chip ${active ? 'selected' : ''}`}
-                        onClick={() =>
-                          setModalItem({
-                            ...modalItem,
-                            rpRanges: toggleInArray<RpRange>(modalItem.rpRanges, r.id),
-                          })
-                        }
-                      >
-                        {r.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="field-group">
-                <div className="field-label-row">
-                  <span className="field-label">SVR</span>
-                  <span className="field-hint">prázdné = vše</span>
-                </div>
-                <div className="tag-picker">
-                  {YES_NO_OPTIONS.map((opt) => {
-                    const active = modalItem.svrFilter.includes(opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={`tag-chip ${active ? 'selected' : ''}`}
-                        onClick={() =>
-                          setModalItem({
-                            ...modalItem,
-                            svrFilter: toggleInArray<YesNo>(modalItem.svrFilter, opt.id),
-                          })
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="field-group vyrobna-subpanel">
-                <div className="field-group">
-                  <div className="field-label-row">
-                    <span className="field-label">Typ výrobny</span>
-                    <span className="field-hint">prázdné = bez výrobny</span>
+              {schemaBlocks.map((block, bIdx) =>
+                block.sectionTitle ? (
+                  <div
+                    key={`${block.sectionTitle}-${bIdx}`}
+                    className="field-group vyrobna-subpanel"
+                  >
+                    {block.params.map((param) => renderModalParam(param))}
                   </div>
-                  <div className="tag-picker">
-                    {VYROBNA_TYPES.map((vt) => {
-                      const active = modalItem.vyrobnaTypes.includes(vt.id);
-                      return (
-                        <button
-                          key={vt.id}
-                          type="button"
-                          className={`tag-chip ${active ? 'selected' : ''}`}
-                          onClick={() =>
-                            setModalItem({
-                              ...modalItem,
-                              vyrobnaTypes: toggleInArray<VyrobnaType>(
-                                modalItem.vyrobnaTypes,
-                                vt.id
-                              ),
-                            })
-                          }
-                        >
-                          {vt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="field-group">
-                  <div className="field-label-row">
-                    <span className="field-label">Pi</span>
-                    <span className="field-hint">prázdné = vše</span>
-                  </div>
-                  <div className="tag-picker">
-                    {PI_RANGES.map((p) => {
-                      const active = modalItem.piRanges.includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`tag-chip ${active ? 'selected' : ''}`}
-                          onClick={() =>
-                            setModalItem({
-                              ...modalItem,
-                              piRanges: toggleInArray<PiRange>(modalItem.piRanges, p.id),
-                            })
-                          }
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="field-group">
-                  <div className="field-label-row">
-                    <span className="field-label">Rv</span>
-                    <span className="field-hint">prázdné = vše</span>
-                  </div>
-                  <div className="tag-picker">
-                    {RV_RANGES.map((r) => {
-                      const active = modalItem.rvRanges.includes(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`tag-chip ${active ? 'selected' : ''}`}
-                          onClick={() =>
-                            setModalItem({
-                              ...modalItem,
-                              rvRanges: toggleInArray<RvRange>(modalItem.rvRanges, r.id),
-                            })
-                          }
-                        >
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+                ) : (
+                  renderModalParam(block.params[0])
+                )
+              )}
             </div>
 
             <div className="modal-footer">

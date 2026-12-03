@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
+  Download,
   Lock,
   MessageSquare,
   Moon,
@@ -10,30 +11,45 @@ import {
 } from 'lucide-react';
 import {
   type ChecklistItemTemplate,
+  type ContactProfile,
+  DEFAULT_CONTACT_ID,
   type FeedbackCategory,
   type FeedbackEntry,
+  type FilterParamDefinition,
+  type FilterValues,
+  getDefaultFilterValues,
+  mergeItemWithCustomFilterOverrides,
+  normalizeFilterValues,
   type PhaseGroup,
   type PhaseId,
-  type PlantConfig,
 } from './types';
 import {
   connectAndSubscribeFirebase,
+  createContactProfile,
+  createDefaultContactProfile,
   type DbConnectionState,
+  deleteContactProfile,
   fetchAdminPasswordHash,
   type FirebaseClientConfig,
   getSavedFirebaseConfig,
   isFirebaseConnected,
+  loadLocalContactItemsMap,
+  loadLocalContacts,
+  loadLocalDefaultCustomFilters,
   loadLocalFeedback,
   loadLocalGroups,
   loadLocalItems,
-  removeChecklistItem,
-  removeChecklistItemsByIds,
+  loadSavedActiveContactId,
+  removeContactChecklistItem,
+  removeContactChecklistItemsByIds,
   removeFeedback,
-  reorderChecklistItems,
+  reorderContactChecklistItems,
+  saveActiveContactId,
   saveAdminPasswordHash,
-  saveGroups,
+  saveContactGroups,
+  saveContactProfile,
   submitFeedback,
-  upsertChecklistItem,
+  upsertContactChecklistItem,
 } from './services/firebaseService';
 import {
   type AdminRole,
@@ -46,14 +62,17 @@ import {
   verifyLoginPassword,
 } from './services/adminAuthService';
 import { sendFeedbackEmailNotification } from './services/feedbackNotificationService';
+import { downloadStandaloneContactHtml } from './services/htmlExportService';
 import { PlantConfigurator } from './components/PlantConfigurator';
 import { ChecklistView } from './components/ChecklistView';
 import { TemplateDatabaseView } from './components/TemplateDatabaseView';
 import { FeedbackView } from './components/FeedbackView';
 import { AdminLoginModal, ChangePasswordModal } from './components/AdminAuthModals';
+import { ContactSwitcher } from './components/ContactSwitcher';
+import { FilterSchemaEditorModal } from './components/FilterSchemaEditorModal';
 
 type ActiveTab = 'CHECKLIST' | 'DATABASE' | 'FEEDBACK';
-type LoginIntent = 'DATABASE' | 'FEEDBACK';
+type LoginIntent = 'DATABASE' | 'FEEDBACK' | 'CONTACTS';
 type ThemeMode = 'light' | 'dark';
 
 const LS_THEME_KEY = 'cez_pripojeni_theme_v1';
@@ -76,28 +95,37 @@ function getInitialTheme(): ThemeMode {
   return 'light';
 }
 
-const DEFAULT_CONFIG: PlantConfig = {
-  customerType: 'ODBERATEL',
-  voltage: 'NN',
-  rp: 'DO_100',
-  svr: false,
-  vyrobnaTypes: [],
-  pi: null,
-  rv: null,
-};
-
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [activeTab, setActiveTab] = useState<ActiveTab>('CHECKLIST');
-  const [config, setConfig] = useState<PlantConfig>(DEFAULT_CONFIG);
-  const [groups, setGroups] = useState<PhaseGroup[]>(() => loadLocalGroups());
-  const [items, setItems] = useState<ChecklistItemTemplate[]>(() => loadLocalItems());
+
+  const [contacts, setContacts] = useState<ContactProfile[]>(() => loadLocalContacts());
+  const [activeContactId, setActiveContactId] = useState<string>(() =>
+    loadSavedActiveContactId()
+  );
+
+  const [defaultGroups, setDefaultGroups] = useState<PhaseGroup[]>(() => loadLocalGroups());
+  const [rawDefaultItems, setRawDefaultItems] = useState<ChecklistItemTemplate[]>(() =>
+    loadLocalItems()
+  );
+  const [defaultCustomFilters, setDefaultCustomFilters] = useState<
+    Record<string, FilterValues>
+  >(() => loadLocalDefaultCustomFilters());
+  const [contactItemsMap, setContactItemsMap] = useState<
+    Record<string, ChecklistItemTemplate[]>
+  >(() => loadLocalContactItemsMap());
+
   const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>(() =>
     loadLocalFeedback()
   );
 
-  const [checkedIds, setCheckedIds] = useState<string[]>([]);
-  const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
+  const [filterValuesByContact, setFilterValuesByContact] = useState<
+    Record<string, FilterValues>
+  >({});
+  const [checkedIdsByContact, setCheckedIdsByContact] = useState<Record<string, string[]>>({});
+  const [itemNotesByContact, setItemNotesByContact] = useState<
+    Record<string, Record<string, string>>
+  >({});
 
   const [dbState, setDbState] = useState<DbConnectionState>({
     mode: 'local',
@@ -117,11 +145,60 @@ export function App() {
   const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
   const [loginIntent, setLoginIntent] = useState<LoginIntent>('DATABASE');
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [showFilterEditorModal, setShowFilterEditorModal] = useState(false);
 
   const [editingTemplateFromChecklist, setEditingTemplateFromChecklist] =
     useState<ChecklistItemTemplate | null>(null);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const activeContact = useMemo(() => {
+    return (
+      contacts.find((c) => c.id === activeContactId) ??
+      contacts[0] ??
+      createDefaultContactProfile(defaultGroups)
+    );
+  }, [contacts, activeContactId, defaultGroups]);
+
+  useEffect(() => {
+    if (activeContact) {
+      saveActiveContactId(activeContact.id);
+    }
+  }, [activeContact]);
+
+  const activeGroups = useMemo(() => {
+    return activeContact.id === DEFAULT_CONTACT_ID ? defaultGroups : activeContact.groups;
+  }, [activeContact, defaultGroups]);
+
+  const mergedDefaultItems = useMemo(() => {
+    return rawDefaultItems.map((item) =>
+      mergeItemWithCustomFilterOverrides(item, defaultCustomFilters[item.id])
+    );
+  }, [rawDefaultItems, defaultCustomFilters]);
+
+  const activeItems = useMemo(() => {
+    if (activeContact.id === DEFAULT_CONTACT_ID) {
+      return mergedDefaultItems;
+    }
+    return contactItemsMap[activeContact.id] ?? [];
+  }, [activeContact.id, mergedDefaultItems, contactItemsMap]);
+
+  const activeFilterValues = useMemo(() => {
+    const raw =
+      filterValuesByContact[activeContact.id] ??
+      getDefaultFilterValues(activeContact.filterSchema);
+    return normalizeFilterValues(raw, activeContact.filterSchema);
+  }, [filterValuesByContact, activeContact]);
+
+  const activeCheckedIds = useMemo(
+    () => checkedIdsByContact[activeContact.id] ?? [],
+    [checkedIdsByContact, activeContact.id]
+  );
+
+  const activeItemNotes = useMemo(
+    () => itemNotesByContact[activeContact.id] ?? {},
+    [itemNotesByContact, activeContact.id]
+  );
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -173,6 +250,7 @@ export function App() {
         clearAdminSession();
         setAdminRole(null);
         setShowChangePasswordModal(false);
+        setShowFilterEditorModal(false);
         setActiveTab((prev) => (prev === 'DATABASE' ? 'CHECKLIST' : prev));
         showToast('Heslo admina bylo změněno. Přihlaste se prosím znovu.');
       }
@@ -184,11 +262,14 @@ export function App() {
     async (cfg: FirebaseClientConfig) => {
       await connectAndSubscribeFirebase(cfg, {
         onStateChange: (st) => setDbState(st),
-        onItemsUpdate: (cloudItems) => setItems(cloudItems),
-        onGroupsUpdate: (cloudGroups) => setGroups(cloudGroups),
+        onItemsUpdate: (cloudItems) => setRawDefaultItems(cloudItems),
+        onGroupsUpdate: (cloudGroups) => setDefaultGroups(cloudGroups),
         onProjectsUpdate: () => {},
         onAdminHashUpdate: handleAdminHashSync,
         onFeedbackUpdate: (cloudFeedback) => setFeedbackEntries(cloudFeedback),
+        onContactsUpdate: (cloudContacts) => setContacts(cloudContacts),
+        onDefaultCustomFiltersUpdate: (overrides) => setDefaultCustomFilters(overrides),
+        onContactItemsUpdate: (itemsMap) => setContactItemsMap(itemsMap),
       });
     },
     [handleAdminHashSync]
@@ -224,6 +305,11 @@ export function App() {
     setShowAdminLoginModal(true);
   };
 
+  const handleOpenContactsAdminLogin = () => {
+    setLoginIntent('CONTACTS');
+    setShowAdminLoginModal(true);
+  };
+
   const handleAdminLogin = async (
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -255,7 +341,7 @@ export function App() {
     setShowAdminLoginModal(false);
     if (loginIntent === 'DATABASE') {
       setActiveTab('DATABASE');
-    } else {
+    } else if (loginIntent === 'FEEDBACK') {
       setActiveTab('FEEDBACK');
     }
     showToast(role === 'superadmin' ? 'Přihlášen jako superadmin.' : 'Přihlášen jako admin.');
@@ -298,35 +384,190 @@ export function App() {
     setAdminRole(null);
     setEditingTemplateFromChecklist(null);
     setShowChangePasswordModal(false);
+    setShowFilterEditorModal(false);
     setActiveTab((prev) => (prev === 'DATABASE' ? 'CHECKLIST' : prev));
     showToast('Správce byl odhlášen.');
   };
 
+  const handleSelectContact = (contactId: string) => {
+    setActiveContactId(contactId);
+    saveActiveContactId(contactId);
+    setEditingTemplateFromChecklist(null);
+  };
+
+  const handleCreateContact = async (input: {
+    name: string;
+    mode: 'empty' | 'copy';
+    sourceContactId?: string;
+    includeItems?: boolean;
+  }) => {
+    if (!adminRole) {
+      showToast('Vytváření kontaktů vyžaduje přihlášení správce.');
+      return;
+    }
+    const maxOrder = contacts.reduce((max, c) => Math.max(max, c.order), 0);
+    let copyFrom:
+      | {
+          contact: ContactProfile;
+          items: ChecklistItemTemplate[];
+          includeItems: boolean;
+        }
+      | undefined;
+
+    if (input.mode === 'copy') {
+      const source = contacts.find((c) => c.id === input.sourceContactId) ?? activeContact;
+      const sourceGroups =
+        source.id === DEFAULT_CONTACT_ID ? defaultGroups : source.groups;
+      const sourceItems =
+        source.id === DEFAULT_CONTACT_ID
+          ? mergedDefaultItems
+          : contactItemsMap[source.id] ?? [];
+      copyFrom = {
+        contact: { ...source, groups: sourceGroups },
+        items: sourceItems,
+        includeItems: Boolean(input.includeItems),
+      };
+    }
+
+    const { contact: created, copiedItems } = await createContactProfile({
+      name: input.name,
+      order: maxOrder + 10,
+      copyFrom,
+    });
+
+    setContacts((prev) => [...prev, created].sort((a, b) => a.order - b.order));
+    if (copiedItems.length > 0) {
+      setContactItemsMap((prev) => ({ ...prev, [created.id]: copiedItems }));
+    }
+    setActiveContactId(created.id);
+    saveActiveContactId(created.id);
+    setEditingTemplateFromChecklist(null);
+    showToast(`Kontakt „${created.name}“ vytvořen.`);
+  };
+
+  const handleRenameContact = async (contactId: string, newName: string) => {
+    if (!adminRole) {
+      showToast('Přejmenování kontaktu vyžaduje přihlášení správce.');
+      return;
+    }
+    const target = contacts.find((c) => c.id === contactId);
+    if (!target) return;
+    const updated: ContactProfile = {
+      ...target,
+      name: newName.trim(),
+      groups: target.id === DEFAULT_CONTACT_ID ? defaultGroups : target.groups,
+    };
+    setContacts((prev) => prev.map((c) => (c.id === contactId ? updated : c)));
+    await saveContactProfile(updated);
+    showToast(`Kontakt přejmenován na „${updated.name}“.`);
+  };
+
+  const handleDeleteContact = async (contactId: string) => {
+    if (!adminRole || contactId === DEFAULT_CONTACT_ID) return;
+    const itemIds = (contactItemsMap[contactId] ?? []).map((i) => i.id);
+    try {
+      await deleteContactProfile(contactId, itemIds);
+      setContacts((prev) => prev.filter((c) => c.id !== contactId));
+      setContactItemsMap((prev) => {
+        const next = { ...prev };
+        delete next[contactId];
+        return next;
+      });
+      if (activeContact.id === contactId) {
+        setActiveContactId(DEFAULT_CONTACT_ID);
+        saveActiveContactId(DEFAULT_CONTACT_ID);
+      }
+      showToast('Kontakt odstraněn.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Chyba při mazání kontaktu: ${msg}`);
+    }
+  };
+
+  const handleOpenFilterEditor = () => {
+    if (!adminRole) {
+      setLoginIntent('CONTACTS');
+      setShowAdminLoginModal(true);
+      return;
+    }
+    setShowFilterEditorModal(true);
+  };
+
+  const handleSaveFilterSchema = async (nextSchema: FilterParamDefinition[]) => {
+    if (!adminRole) {
+      showToast('Úprava filtrů vyžaduje přihlášení správce.');
+      return;
+    }
+    const updated: ContactProfile = {
+      ...activeContact,
+      groups: activeContact.id === DEFAULT_CONTACT_ID ? defaultGroups : activeContact.groups,
+      filterSchema: nextSchema,
+    };
+    setContacts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    await saveContactProfile(updated);
+    setFilterValuesByContact((prev) => ({
+      ...prev,
+      [updated.id]: normalizeFilterValues(
+        prev[updated.id] ?? getDefaultFilterValues(nextSchema),
+        nextSchema
+      ),
+    }));
+    showToast(`Filtry pro „${updated.name}“ uloženy.`);
+  };
+
+  const handleExportHtml = () => {
+    const filename = downloadStandaloneContactHtml({
+      contactName: activeContact.name,
+      filterSchema: activeContact.filterSchema,
+      groups: activeGroups,
+      items: activeItems,
+      initialFilterValues: activeFilterValues,
+      defaultFilterValues: getDefaultFilterValues(activeContact.filterSchema),
+      initialCheckedIds: activeCheckedIds,
+      initialItemNotes: activeItemNotes,
+      theme,
+    });
+    showToast(`Exportováno: ${filename}`);
+  };
+
   const handleToggleCheck = (itemId: string) => {
-    setCheckedIds((prev) =>
-      prev.includes(itemId) ? prev.filter((x) => x !== itemId) : [...prev, itemId]
-    );
+    const cid = activeContact.id;
+    setCheckedIdsByContact((prev) => {
+      const cur = prev[cid] ?? [];
+      const next = cur.includes(itemId) ? cur.filter((x) => x !== itemId) : [...cur, itemId];
+      return { ...prev, [cid]: next };
+    });
   };
 
   const handleSaveItemNote = (itemId: string, note: string) => {
-    const nextNotes = { ...itemNotes };
-    if (note) {
-      nextNotes[itemId] = note;
-    } else {
-      delete nextNotes[itemId];
-    }
-    setItemNotes(nextNotes);
+    const cid = activeContact.id;
+    setItemNotesByContact((prev) => {
+      const curNotes = { ...(prev[cid] ?? {}) };
+      if (note) {
+        curNotes[itemId] = note;
+      } else {
+        delete curNotes[itemId];
+      }
+      return { ...prev, [cid]: curNotes };
+    });
     showToast('Poznámka uložena.');
   };
 
-  const handleConfigChange = (nextConfig: PlantConfig) => {
-    setConfig(nextConfig);
+  const handleFilterValuesChange = (nextValues: FilterValues) => {
+    setFilterValuesByContact((prev) => ({
+      ...prev,
+      [activeContact.id]: nextValues,
+    }));
   };
 
   const handleResetConfigurator = () => {
-    setConfig(DEFAULT_CONFIG);
-    setCheckedIds([]);
-    setItemNotes({});
+    const cid = activeContact.id;
+    setFilterValuesByContact((prev) => ({
+      ...prev,
+      [cid]: getDefaultFilterValues(activeContact.filterSchema),
+    }));
+    setCheckedIdsByContact((prev) => ({ ...prev, [cid]: [] }));
+    setItemNotesByContact((prev) => ({ ...prev, [cid]: {} }));
     showToast('Konfigurátor obnoven.');
   };
 
@@ -336,9 +577,19 @@ export function App() {
       return;
     }
     try {
-      await upsertChecklistItem(item, isNew);
-      if (dbState.mode === 'local') {
-        setItems(loadLocalItems());
+      const res = await upsertContactChecklistItem(
+        activeContact.id,
+        item,
+        isNew,
+        defaultCustomFilters
+      );
+      if (activeContact.id === DEFAULT_CONTACT_ID) {
+        setDefaultCustomFilters(res.nextDefaultOverrides);
+        if (dbState.mode === 'local') {
+          setRawDefaultItems(loadLocalItems());
+        }
+      } else if (dbState.mode === 'local') {
+        setContactItemsMap(loadLocalContactItemsMap());
       }
       showToast(isNew ? `Přidáno: „${item.title}“` : `Uloženo: „${item.title}“`);
     } catch (err) {
@@ -354,9 +605,18 @@ export function App() {
       return;
     }
     try {
-      await removeChecklistItem(id);
-      if (dbState.mode === 'local') {
-        setItems(loadLocalItems());
+      const nextOverrides = await removeContactChecklistItem(
+        activeContact.id,
+        id,
+        defaultCustomFilters
+      );
+      if (activeContact.id === DEFAULT_CONTACT_ID) {
+        setDefaultCustomFilters(nextOverrides);
+        if (dbState.mode === 'local') {
+          setRawDefaultItems(loadLocalItems());
+        }
+      } else if (dbState.mode === 'local') {
+        setContactItemsMap(loadLocalContactItemsMap());
       }
       showToast('Podmínka odstraněna.');
     } catch (err) {
@@ -374,17 +634,36 @@ export function App() {
     }
     if (updates.length === 0) return;
     const byId = new Map(updates.map((u) => [u.id, u]));
-    setItems((prev) =>
-      prev
-        .map((it) => {
-          const u = byId.get(it.id);
-          return u ? { ...it, phase: u.phase, order: u.order } : it;
-        })
-        .sort((a, b) => a.order - b.order)
-    );
-    await reorderChecklistItems(updates);
+    const cid = activeContact.id;
+
+    if (cid === DEFAULT_CONTACT_ID) {
+      setRawDefaultItems((prev) =>
+        prev
+          .map((it) => {
+            const u = byId.get(it.id);
+            return u ? { ...it, phase: u.phase, order: u.order } : it;
+          })
+          .sort((a, b) => a.order - b.order)
+      );
+    } else {
+      setContactItemsMap((prev) => ({
+        ...prev,
+        [cid]: (prev[cid] ?? [])
+          .map((it) => {
+            const u = byId.get(it.id);
+            return u ? { ...it, phase: u.phase, order: u.order } : it;
+          })
+          .sort((a, b) => a.order - b.order),
+      }));
+    }
+
+    await reorderContactChecklistItems(cid, updates, activeItems);
     if (dbState.mode === 'local') {
-      setItems(loadLocalItems());
+      if (cid === DEFAULT_CONTACT_ID) {
+        setRawDefaultItems(loadLocalItems());
+      } else {
+        setContactItemsMap(loadLocalContactItemsMap());
+      }
     }
   };
 
@@ -394,8 +673,14 @@ export function App() {
       return;
     }
     try {
-      setGroups(nextGroups);
-      await saveGroups(nextGroups);
+      if (activeContact.id === DEFAULT_CONTACT_ID) {
+        setDefaultGroups(nextGroups);
+      } else {
+        setContacts((prev) =>
+          prev.map((c) => (c.id === activeContact.id ? { ...c, groups: nextGroups } : c))
+        );
+      }
+      await saveContactGroups(activeContact, nextGroups);
       if (toastText) showToast(toastText);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -409,15 +694,39 @@ export function App() {
       return;
     }
     try {
-      const itemIdsToDelete = items.filter((i) => i.phase === groupId).map((i) => i.id);
-      const nextGroups = groups.filter((g) => g.id !== groupId);
-      setGroups(nextGroups);
-      setItems((prev) => prev.filter((i) => i.phase !== groupId));
-      await removeChecklistItemsByIds(itemIdsToDelete);
-      await saveGroups(nextGroups);
-      if (dbState.mode === 'local') {
-        setItems(loadLocalItems());
+      const cid = activeContact.id;
+      const itemIdsToDelete = activeItems
+        .filter((i) => i.phase === groupId)
+        .map((i) => i.id);
+      const nextGroups = activeGroups.filter((g) => g.id !== groupId);
+
+      if (cid === DEFAULT_CONTACT_ID) {
+        setDefaultGroups(nextGroups);
+        setRawDefaultItems((prev) => prev.filter((i) => i.phase !== groupId));
+      } else {
+        setContacts((prev) =>
+          prev.map((c) => (c.id === cid ? { ...c, groups: nextGroups } : c))
+        );
+        setContactItemsMap((prev) => ({
+          ...prev,
+          [cid]: (prev[cid] ?? []).filter((i) => i.phase !== groupId),
+        }));
       }
+
+      const nextOverrides = await removeContactChecklistItemsByIds(
+        cid,
+        itemIdsToDelete,
+        defaultCustomFilters
+      );
+      if (cid === DEFAULT_CONTACT_ID) {
+        setDefaultCustomFilters(nextOverrides);
+        if (dbState.mode === 'local') {
+          setRawDefaultItems(loadLocalItems());
+        }
+      } else if (dbState.mode === 'local') {
+        setContactItemsMap(loadLocalContactItemsMap());
+      }
+      await saveContactGroups(activeContact, nextGroups);
       showToast('Skupina odstraněna.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -486,7 +795,7 @@ export function App() {
             >
               {adminRole ? <SlidersHorizontal size={15} /> : <Lock size={14} />}
               Podmínky
-              <span className="nav-badge">{items.length}</span>
+              <span className="nav-badge">{activeItems.length}</span>
             </button>
 
             <button
@@ -503,17 +812,43 @@ export function App() {
             </button>
           </nav>
 
-          <button
-            id="theme-toggle-btn"
-            type="button"
-            className="theme-toggle-btn"
-            onClick={handleToggleTheme}
-            aria-label={theme === 'dark' ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'}
-            aria-pressed={theme === 'dark'}
-            title={theme === 'dark' ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'}
-          >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
+          <div className="header-actions">
+            <ContactSwitcher
+              contacts={contacts}
+              activeContactId={activeContact.id}
+              isAdmin={adminRole !== null}
+              onSelectContact={handleSelectContact}
+              onCreateContact={handleCreateContact}
+              onRenameContact={handleRenameContact}
+              onDeleteContact={handleDeleteContact}
+              onOpenFilterEditor={handleOpenFilterEditor}
+              onRequestAdminLogin={handleOpenContactsAdminLogin}
+            />
+
+            <button
+              id="btn-export-html"
+              type="button"
+              className="export-html-btn"
+              onClick={handleExportHtml}
+              title={`Exportovat „${activeContact.name}“ jako jeden HTML soubor`}
+              aria-label={`Exportovat ${activeContact.name} do HTML`}
+            >
+              <Download size={15} />
+              <span className="export-html-label">Export HTML</span>
+            </button>
+
+            <button
+              id="theme-toggle-btn"
+              type="button"
+              className="theme-toggle-btn"
+              onClick={handleToggleTheme}
+              aria-label={theme === 'dark' ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'dark' ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -521,17 +856,23 @@ export function App() {
         {showingChecklist && (
           <div className="workspace-grid">
             <PlantConfigurator
-              config={config}
-              onChange={handleConfigChange}
+              contactName={activeContact.name}
+              filterSchema={activeContact.filterSchema}
+              values={activeFilterValues}
+              isAdmin={adminRole !== null}
+              onChange={handleFilterValuesChange}
               onResetConfig={handleResetConfigurator}
+              onOpenFilterEditor={handleOpenFilterEditor}
             />
 
             <ChecklistView
-              config={config}
-              groups={groups}
-              allItems={items}
-              checkedIds={checkedIds}
-              itemNotes={itemNotes}
+              key={activeContact.id}
+              filterSchema={activeContact.filterSchema}
+              filterValues={activeFilterValues}
+              groups={activeGroups}
+              allItems={activeItems}
+              checkedIds={activeCheckedIds}
+              itemNotes={activeItemNotes}
               isAdmin={adminRole !== null}
               onToggleCheck={handleToggleCheck}
               onSaveItemNote={handleSaveItemNote}
@@ -550,11 +891,15 @@ export function App() {
 
         {showingDatabase && adminRole && (
           <TemplateDatabaseView
-            groups={groups}
-            items={items}
+            key={activeContact.id}
+            contactName={activeContact.name}
+            filterSchema={activeContact.filterSchema}
+            groups={activeGroups}
+            items={activeItems}
             adminRole={adminRole}
             editingInitialItem={editingTemplateFromChecklist}
             onClearInitialEdit={() => setEditingTemplateFromChecklist(null)}
+            onOpenFilterEditor={handleOpenFilterEditor}
             onSaveItem={handleSaveTemplateItem}
             onDeleteItem={handleDeleteTemplateItem}
             onReorderItems={handleReorderTemplateItems}
@@ -582,12 +927,16 @@ export function App() {
           title={
             loginIntent === 'FEEDBACK'
               ? 'Přehled zpětné vazby'
-              : 'Přístup do záložky Podmínky'
+              : loginIntent === 'CONTACTS'
+                ? 'Správa kontaktů a filtrů'
+                : 'Přístup do záložky Podmínky'
           }
           description={
             loginIntent === 'FEEDBACK'
               ? 'Zobrazení přijaté zpětné vazby je vyhrazeno pouze pro superadmina. Zadejte heslo superadmina.'
-              : 'Úprava podmínek připojení je vyhrazena pouze pro správce. Zadejte heslo admina.'
+              : loginIntent === 'CONTACTS'
+                ? 'Úprava kontaktů a filtrovacích podmínek je vyhrazena pouze pro správce. Zadejte heslo admina.'
+                : 'Úprava podmínek připojení je vyhrazena pouze pro správce. Zadejte heslo admina.'
           }
           onClose={() => setShowAdminLoginModal(false)}
           onAuthenticate={handleAdminLogin}
@@ -599,6 +948,15 @@ export function App() {
           role={adminRole}
           onClose={() => setShowChangePasswordModal(false)}
           onChangePassword={handleChangeAdminPassword}
+        />
+      )}
+
+      {showFilterEditorModal && adminRole && (
+        <FilterSchemaEditorModal
+          contactName={activeContact.name}
+          filterSchema={activeContact.filterSchema}
+          onClose={() => setShowFilterEditorModal(false)}
+          onSave={handleSaveFilterSchema}
         />
       )}
 

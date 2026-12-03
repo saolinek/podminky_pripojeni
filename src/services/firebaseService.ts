@@ -29,9 +29,16 @@ import {
   BUILTIN_PHASE_IDS,
   type BuiltInPhaseId,
   type ChecklistItemTemplate,
+  type ContactProfile,
+  createDefaultKontakt551FilterSchema,
   type CustomerType,
+  DEFAULT_CONTACT_ID,
+  DEFAULT_CONTACT_NAME,
   type FeedbackCategory,
   type FeedbackEntry,
+  type FilterParamDefinition,
+  type FilterValues,
+  legacyItemToFilterValues,
   PHASES,
   type PhaseGroup,
   type PhaseId,
@@ -39,6 +46,7 @@ import {
   type RpRange,
   type RvRange,
   type SavedProject,
+  splitFilterValuesForDefaultContact,
   type VoltageLevel,
   type VyrobnaType,
   type YesNo,
@@ -70,8 +78,17 @@ const LS_ITEMS_KEY = 'cez_pripojeni_items_v2';
 const LS_GROUPS_KEY = 'cez_pripojeni_groups_v1';
 const LS_PROJECTS_KEY = 'cez_pripojeni_projects_v1';
 const LS_FEEDBACK_KEY = 'cez_pripojeni_feedback_v1';
+const LS_CONTACTS_KEY = 'cez_pripojeni_contacts_v1';
+const LS_CONTACT_CF_KEY = 'cez_pripojeni_contact_cf_v1';
+const LS_CONTACT_ITEMS_KEY = 'cez_pripojeni_contact_items_v1';
+const LS_ACTIVE_CONTACT_KEY = 'cez_pripojeni_active_contact_v1';
+
 const ADMIN_CONFIG_DOC_ID = 'sys_admin_config';
 const FEEDBACK_DOC_PREFIX = 'fb-';
+const CONTACT_META_PREFIX = 'knt-';
+const CONTACT_CF_PREFIX = 'kntcf-';
+const DEFAULT_CONTACT_CF_DOC_ID = `${CONTACT_CF_PREFIX}${DEFAULT_CONTACT_ID}`;
+const CONTACT_ITEM_PREFIX = 'kitem-';
 
 const GROUPS_META_DOC_ID = 'meta_groups_v1';
 const CUSTOM_GROUP_PREFIX = 'grp:';
@@ -196,7 +213,112 @@ function filterValidVoltages(raw: unknown): VoltageLevel[] {
   return raw.filter((v): v is VoltageLevel => v === 'NN' || v === 'VN');
 }
 
+function sanitizeFilterValuesMap(raw: unknown): FilterValues {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: FilterValues = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === 'string' && k.length > 0 && Array.isArray(v)) {
+      const cleaned = v.filter((x): x is string => typeof x === 'string' && x.length > 0);
+      if (cleaned.length > 0) {
+        result[k] = Array.from(new Set(cleaned));
+      }
+    }
+  }
+  return result;
+}
+
+function sanitizeFilterSchema(raw: unknown): FilterParamDefinition[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: FilterParamDefinition[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const label = typeof obj.label === 'string' ? obj.label.trim() : '';
+    if (!id || !label) continue;
+    const selectionMode = obj.selectionMode === 'multi' ? 'multi' : 'single';
+    const emptyItemBehavior = obj.emptyItemBehavior === 'none' ? 'none' : 'all';
+    const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+    const options = rawOpts
+      .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+      .map((o) => ({
+        id: typeof o.id === 'string' ? o.id.trim() : '',
+        label: typeof o.label === 'string' ? o.label.trim() : '',
+        ...(typeof o.hint === 'string' && o.hint.trim() ? { hint: o.hint.trim() } : {}),
+      }))
+      .filter((o) => o.id.length > 0 && o.label.length > 0);
+    const defaultValue = Array.isArray(obj.defaultValue)
+      ? obj.defaultValue.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      : [];
+    const def: FilterParamDefinition = {
+      id,
+      label,
+      selectionMode,
+      emptyItemBehavior,
+      options,
+      defaultValue,
+    };
+    if (typeof obj.sectionTitle === 'string' && obj.sectionTitle.trim()) {
+      def.sectionTitle = obj.sectionTitle.trim();
+    }
+    if (obj.specialWidget === 'vyrobna_composite') {
+      def.specialWidget = 'vyrobna_composite';
+    }
+    if (obj.showWhen && typeof obj.showWhen === 'object') {
+      const sw = obj.showWhen as Record<string, unknown>;
+      const paramId = typeof sw.paramId === 'string' ? sw.paramId.trim() : '';
+      const mode =
+        sw.mode === 'includes_any' || sw.mode === 'includes_all' ? sw.mode : 'any';
+      if (paramId) {
+        const optionIds = Array.isArray(sw.optionIds)
+          ? sw.optionIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+          : undefined;
+        def.showWhen = {
+          paramId,
+          mode,
+          ...(optionIds && optionIds.length > 0 ? { optionIds } : {}),
+        };
+      }
+    }
+    out.push(def);
+  }
+  return out;
+}
+
+function sanitizeGroups(raw: unknown): PhaseGroup[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: PhaseGroup[] = [];
+  for (const g of raw) {
+    if (!g || typeof g !== 'object') continue;
+    const obj = g as Record<string, unknown>;
+    if (typeof obj.id === 'string' && obj.id && typeof obj.title === 'string') {
+      out.push({ id: obj.id, title: obj.title });
+    }
+  }
+  return out;
+}
+
 function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistItemTemplate {
+  const customerTypes = Array.isArray(raw.customerTypes) ? raw.customerTypes : [];
+  const voltages = filterValidVoltages(raw.voltages);
+  const piRanges = Array.isArray(raw.piRanges) ? raw.piRanges : [];
+  const rvRanges = Array.isArray(raw.rvRanges) ? raw.rvRanges : [];
+  const rpRanges = Array.isArray(raw.rpRanges) ? raw.rpRanges : [];
+  const svrFilter = Array.isArray(raw.svrFilter) ? raw.svrFilter : [];
+  const vyrobnaTypes = Array.isArray(raw.vyrobnaTypes) ? raw.vyrobnaTypes : [];
+  const filterValues =
+    raw.filterValues && typeof raw.filterValues === 'object'
+      ? sanitizeFilterValuesMap(raw.filterValues)
+      : legacyItemToFilterValues({
+          customerTypes,
+          voltages,
+          piRanges,
+          rvRanges,
+          rpRanges,
+          svrFilter,
+          vyrobnaTypes,
+        });
+
   return {
     id: String(raw.id || ''),
     title: String(raw.title || ''),
@@ -206,13 +328,14 @@ function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistI
     reference: String(raw.reference || ''),
     deadlineBadge: String(raw.deadlineBadge || ''),
     mandatory: Boolean(raw.mandatory ?? true),
-    customerTypes: Array.isArray(raw.customerTypes) ? raw.customerTypes : [],
-    voltages: filterValidVoltages(raw.voltages),
-    piRanges: Array.isArray(raw.piRanges) ? raw.piRanges : [],
-    rvRanges: Array.isArray(raw.rvRanges) ? raw.rvRanges : [],
-    rpRanges: Array.isArray(raw.rpRanges) ? raw.rpRanges : [],
-    svrFilter: Array.isArray(raw.svrFilter) ? raw.svrFilter : [],
-    vyrobnaTypes: Array.isArray(raw.vyrobnaTypes) ? raw.vyrobnaTypes : [],
+    customerTypes,
+    voltages,
+    piRanges,
+    rvRanges,
+    rpRanges,
+    svrFilter,
+    vyrobnaTypes,
+    filterValues,
     createdBy: String(raw.createdBy || 'system'),
     updatedAtIso: String(raw.updatedAtIso || new Date().toISOString()),
   };
@@ -475,6 +598,132 @@ export function saveLocalFeedback(entries: FeedbackEntry[]): void {
   localStorage.setItem(LS_FEEDBACK_KEY, JSON.stringify(entries));
 }
 
+export function createDefaultContactProfile(groups?: PhaseGroup[]): ContactProfile {
+  return {
+    id: DEFAULT_CONTACT_ID,
+    name: DEFAULT_CONTACT_NAME,
+    order: 0,
+    isDefault: true,
+    filterSchema: createDefaultKontakt551FilterSchema(),
+    groups: groups ? groups.map((g) => ({ ...g })) : getDefaultGroups(),
+  };
+}
+
+export function loadLocalContacts(): ContactProfile[] {
+  try {
+    const raw = localStorage.getItem(LS_CONTACTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ContactProfile>[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleaned: ContactProfile[] = [];
+        const seen = new Set<string>();
+        for (const c of parsed) {
+          if (!c || typeof c.id !== 'string' || !c.id || seen.has(c.id)) continue;
+          seen.add(c.id);
+          const isDefault = c.id === DEFAULT_CONTACT_ID || Boolean(c.isDefault);
+          const filterSchema =
+            sanitizeFilterSchema(c.filterSchema) ??
+            (isDefault ? createDefaultKontakt551FilterSchema() : []);
+          const groups =
+            sanitizeGroups(c.groups) ?? (isDefault ? loadLocalGroups() : []);
+          cleaned.push({
+            id: c.id,
+            name: typeof c.name === 'string' && c.name.trim() ? c.name.trim() : DEFAULT_CONTACT_NAME,
+            order: Number.isFinite(Number(c.order)) ? Number(c.order) : isDefault ? 0 : 100,
+            isDefault,
+            filterSchema,
+            groups,
+          });
+        }
+        if (!seen.has(DEFAULT_CONTACT_ID)) {
+          cleaned.unshift(createDefaultContactProfile(loadLocalGroups()));
+        }
+        return cleaned.sort((a, b) => a.order - b.order);
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  const fallback = [createDefaultContactProfile(loadLocalGroups())];
+  saveLocalContacts(fallback);
+  return fallback;
+}
+
+export function saveLocalContacts(contacts: ContactProfile[]): void {
+  localStorage.setItem(LS_CONTACTS_KEY, JSON.stringify(contacts));
+}
+
+export function loadLocalDefaultCustomFilters(): Record<string, FilterValues> {
+  try {
+    const raw = localStorage.getItem(LS_CONTACT_CF_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, FilterValues> = {};
+        for (const [itemId, val] of Object.entries(parsed)) {
+          const clean = sanitizeFilterValuesMap(val);
+          if (Object.keys(clean).length > 0) {
+            out[itemId] = clean;
+          }
+        }
+        return out;
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return {};
+}
+
+export function saveLocalDefaultCustomFilters(overrides: Record<string, FilterValues>): void {
+  localStorage.setItem(LS_CONTACT_CF_KEY, JSON.stringify(overrides));
+}
+
+export function loadLocalContactItemsMap(): Record<string, ChecklistItemTemplate[]> {
+  try {
+    const raw = localStorage.getItem(LS_CONTACT_ITEMS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, Partial<ChecklistItemTemplate>[]>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, ChecklistItemTemplate[]> = {};
+        for (const [contactId, list] of Object.entries(parsed)) {
+          if (Array.isArray(list)) {
+            out[contactId] = list
+              .map(normalizeChecklistItem)
+              .sort((a, b) => a.order - b.order);
+          }
+        }
+        return out;
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return {};
+}
+
+export function saveLocalContactItemsMap(map: Record<string, ChecklistItemTemplate[]>): void {
+  localStorage.setItem(LS_CONTACT_ITEMS_KEY, JSON.stringify(map));
+}
+
+export function loadSavedActiveContactId(): string {
+  try {
+    const val = localStorage.getItem(LS_ACTIVE_CONTACT_KEY);
+    if (val && val.trim()) return val.trim();
+  } catch {
+    // Ignore
+  }
+  return DEFAULT_CONTACT_ID;
+}
+
+export function saveActiveContactId(contactId: string): void {
+  try {
+    localStorage.setItem(LS_ACTIVE_CONTACT_KEY, contactId);
+  } catch {
+    // Ignore
+  }
+}
+
 function timestampToIso(val: unknown): string {
   if (val && typeof val === 'object' && 'toDate' in val && typeof (val as Timestamp).toDate === 'function') {
     return (val as Timestamp).toDate().toISOString();
@@ -523,6 +772,9 @@ export async function connectAndSubscribeFirebase(
     onAdminHashUpdate?: (hash: string | null) => void;
     onGroupsUpdate?: (groups: PhaseGroup[]) => void;
     onFeedbackUpdate?: (entries: FeedbackEntry[]) => void;
+    onContactsUpdate?: (contacts: ContactProfile[]) => void;
+    onDefaultCustomFiltersUpdate?: (overrides: Record<string, FilterValues>) => void;
+    onContactItemsUpdate?: (itemsByContact: Record<string, ChecklistItemTemplate[]>) => void;
   }
 ): Promise<void> {
   if (unsubItems) {
@@ -637,6 +889,7 @@ export async function connectAndSubscribeFirebase(
 
         const decoded = decodePhaseFromFirestore(d.phase, d.deadlineBadge);
         const decodedFilters = decodeFiltersFromFirestore(d.reference);
+        const decodedVoltages = filterValidVoltages(d.voltages);
         items.push({
           id: docSnap.id,
           title: String(d.title || ''),
@@ -647,12 +900,21 @@ export async function connectAndSubscribeFirebase(
           deadlineBadge: decoded.deadlineBadge,
           mandatory: Boolean(d.mandatory ?? true),
           customerTypes: decodedFilters.customerTypes,
-          voltages: filterValidVoltages(d.voltages),
+          voltages: decodedVoltages,
           piRanges: decodedFilters.piRanges,
           rvRanges: decodedFilters.rvRanges,
           rpRanges: decodedFilters.rpRanges,
           svrFilter: decodedFilters.svrFilter,
           vyrobnaTypes: decodedFilters.vyrobnaTypes,
+          filterValues: legacyItemToFilterValues({
+            customerTypes: decodedFilters.customerTypes,
+            voltages: decodedVoltages,
+            piRanges: decodedFilters.piRanges,
+            rvRanges: decodedFilters.rvRanges,
+            rpRanges: decodedFilters.rpRanges,
+            svrFilter: decodedFilters.svrFilter,
+            vyrobnaTypes: decodedFilters.vyrobnaTypes,
+          }),
           createdBy: String(d.createdBy || 'system'),
           updatedAtIso: timestampToIso(d.updatedAt),
         });
@@ -707,6 +969,10 @@ export async function connectAndSubscribeFirebase(
     (snapshot) => {
       const projects: SavedProject[] = [];
       const feedbackEntries: FeedbackEntry[] = [];
+      const contactsById = new Map<string, ContactProfile>();
+      const defaultCustomFilters: Record<string, FilterValues> = {};
+      const itemsByContact: Record<string, ChecklistItemTemplate[]> = {};
+
       snapshot.forEach((docSnap) => {
         if (docSnap.id === ADMIN_CONFIG_DOC_ID) return;
         const d = docSnap.data();
@@ -728,6 +994,98 @@ export async function connectAndSubscribeFirebase(
           });
           return;
         }
+
+        if (docSnap.id.startsWith(CONTACT_META_PREFIX)) {
+          const notes =
+            d.itemNotes && typeof d.itemNotes === 'object'
+              ? (d.itemNotes as Record<string, unknown>)
+              : {};
+          const contactId = String(d.eanCode || docSnap.id.slice(CONTACT_META_PREFIX.length));
+          const isDefault = contactId === DEFAULT_CONTACT_ID || notes.isDefault === '1';
+          let parsedSchema: FilterParamDefinition[] | null = null;
+          let parsedGroups: PhaseGroup[] | null = null;
+          try {
+            if (typeof notes.filterSchema === 'string') {
+              parsedSchema = sanitizeFilterSchema(JSON.parse(notes.filterSchema));
+            }
+          } catch {
+            // Ignore malformed filterSchema JSON
+          }
+          try {
+            if (typeof notes.groups === 'string') {
+              parsedGroups = sanitizeGroups(JSON.parse(notes.groups));
+            }
+          } catch {
+            // Ignore malformed groups JSON
+          }
+
+          contactsById.set(contactId, {
+            id: contactId,
+            name: String(d.name || (isDefault ? DEFAULT_CONTACT_NAME : 'Kontakt')),
+            order: Number.isFinite(Number(d.installedPowerKw))
+              ? Number(d.installedPowerKw)
+              : isDefault
+                ? 0
+                : 100,
+            isDefault,
+            filterSchema:
+              parsedSchema ?? (isDefault ? createDefaultKontakt551FilterSchema() : []),
+            groups: parsedGroups ?? (isDefault ? loadLocalGroups() : []),
+          });
+          return;
+        }
+
+        if (docSnap.id === DEFAULT_CONTACT_CF_DOC_ID) {
+          const notes =
+            d.itemNotes && typeof d.itemNotes === 'object'
+              ? (d.itemNotes as Record<string, unknown>)
+              : {};
+          for (const [itemId, rawJson] of Object.entries(notes)) {
+            if (typeof rawJson !== 'string') continue;
+            try {
+              const clean = sanitizeFilterValuesMap(JSON.parse(rawJson));
+              if (Object.keys(clean).length > 0) {
+                defaultCustomFilters[itemId] = clean;
+              }
+            } catch {
+              // Ignore malformed item filter override
+            }
+          }
+          return;
+        }
+
+        if (docSnap.id.startsWith(CONTACT_ITEM_PREFIX)) {
+          const notes =
+            d.itemNotes && typeof d.itemNotes === 'object'
+              ? (d.itemNotes as Record<string, unknown>)
+              : {};
+          const contactId = String(d.contractNumber || '');
+          if (!contactId) return;
+          let parsedPayload: Partial<ChecklistItemTemplate> | null = null;
+          if (typeof notes.payload === 'string') {
+            try {
+              parsedPayload = JSON.parse(notes.payload) as Partial<ChecklistItemTemplate>;
+            } catch {
+              parsedPayload = null;
+            }
+          }
+          const fallbackId = docSnap.id.slice(CONTACT_ITEM_PREFIX.length);
+          const item = normalizeChecklistItem({
+            ...(parsedPayload ?? {}),
+            id: parsedPayload?.id || fallbackId,
+            title: parsedPayload?.title || String(d.name || ''),
+            phase: parsedPayload?.phase || String(d.eanCode || ''),
+            order: parsedPayload?.order ?? Number(d.installedPowerKw ?? 100),
+            createdBy: parsedPayload?.createdBy || String(d.createdBy || 'system'),
+            updatedAtIso: parsedPayload?.updatedAtIso || timestampToIso(d.updatedAt),
+          });
+          if (!itemsByContact[contactId]) {
+            itemsByContact[contactId] = [];
+          }
+          itemsByContact[contactId].push(item);
+          return;
+        }
+
         projects.push({
           id: docSnap.id,
           name: String(d.name || 'Nepojmenovaný zdroj'),
@@ -757,10 +1115,26 @@ export async function connectAndSubscribeFirebase(
           updatedAtIso: timestampToIso(d.updatedAt),
         });
       });
+
+      if (!contactsById.has(DEFAULT_CONTACT_ID)) {
+        contactsById.set(DEFAULT_CONTACT_ID, createDefaultContactProfile(loadLocalGroups()));
+      }
+      const contacts = Array.from(contactsById.values()).sort((a, b) => a.order - b.order);
+      for (const list of Object.values(itemsByContact)) {
+        list.sort((a, b) => a.order - b.order);
+      }
+
       saveLocalProjects(projects);
       saveLocalFeedback(feedbackEntries);
+      saveLocalContacts(contacts);
+      saveLocalDefaultCustomFilters(defaultCustomFilters);
+      saveLocalContactItemsMap(itemsByContact);
+
       callbacks.onProjectsUpdate(projects);
       callbacks.onFeedbackUpdate?.(feedbackEntries);
+      callbacks.onContactsUpdate?.(contacts);
+      callbacks.onDefaultCustomFiltersUpdate?.(defaultCustomFilters);
+      callbacks.onContactItemsUpdate?.(itemsByContact);
     },
     (err) => {
       callbacks.onStateChange({
@@ -1240,4 +1614,499 @@ export async function removeFeedback(id: string): Promise<void> {
     const next = loadLocalFeedback().filter((f) => f.id !== id);
     saveLocalFeedback(next);
   }
+}
+
+// ============================================================================
+// Contacts & Per-Contact Conditions / Filter Schema CRUD
+// ============================================================================
+function buildProjectWrapperFields(fields: {
+  name: string;
+  contractNumber: string;
+  eanCode: string;
+  installedPowerKw: number;
+  itemNotes: Record<string, string>;
+}) {
+  return {
+    name: fields.name.trim().slice(0, 200) || 'Kontakt',
+    contractNumber: fields.contractNumber.slice(0, 60),
+    eanCode: fields.eanCode.slice(0, 50),
+    installedPowerKw: Math.max(
+      0,
+      Math.min(1000000, Number.isFinite(fields.installedPowerKw) ? fields.installedPowerKw : 0)
+    ),
+    category: 'MIKROZDROJ',
+    voltage: 'NN',
+    technology: 'FVE',
+    exportMode: 'STANDARD_PRETOKY',
+    flags: [],
+    checkedIds: [],
+    itemNotes: fields.itemNotes,
+  };
+}
+
+async function upsertProjectDoc(
+  docId: string,
+  fields: {
+    name: string;
+    contractNumber: string;
+    eanCode: string;
+    installedPowerKw: number;
+    itemNotes: Record<string, string>;
+  }
+): Promise<void> {
+  if (!currentDb) return;
+  const uid = currentAuth?.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Databáze není přihlášena, data nelze uložit.');
+  }
+  const ref = doc(currentDb, 'projects', docId);
+  const snap = await getDoc(ref);
+  const baseFields = buildProjectWrapperFields(fields);
+
+  if (snap.exists()) {
+    await updateDoc(ref, {
+      ...baseFields,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    try {
+      await setDoc(ref, {
+        ...baseFields,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await updateDoc(ref, {
+        ...baseFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+}
+
+export async function saveContactProfile(contact: ContactProfile): Promise<void> {
+  const existing = loadLocalContacts();
+  const idx = existing.findIndex((c) => c.id === contact.id);
+  const normalizedContact: ContactProfile = {
+    ...contact,
+    name: contact.name.trim() || DEFAULT_CONTACT_NAME,
+  };
+  if (idx >= 0) {
+    existing[idx] = normalizedContact;
+  } else {
+    existing.push(normalizedContact);
+  }
+  existing.sort((a, b) => a.order - b.order);
+  saveLocalContacts(existing);
+
+  if (currentDb) {
+    await upsertProjectDoc(`${CONTACT_META_PREFIX}${normalizedContact.id}`, {
+      name: normalizedContact.name,
+      contractNumber: '__contact__',
+      eanCode: normalizedContact.id,
+      installedPowerKw: normalizedContact.order,
+      itemNotes: {
+        filterSchema: JSON.stringify(normalizedContact.filterSchema),
+        groups: JSON.stringify(normalizedContact.groups),
+        isDefault: normalizedContact.isDefault ? '1' : '0',
+      },
+    });
+  }
+}
+
+export async function saveDefaultCustomFilters(
+  overrides: Record<string, FilterValues>
+): Promise<Record<string, FilterValues>> {
+  const clean: Record<string, FilterValues> = {};
+  const itemNotes: Record<string, string> = {};
+  for (const [itemId, val] of Object.entries(overrides)) {
+    const sanitized = sanitizeFilterValuesMap(val);
+    if (Object.keys(sanitized).length > 0) {
+      clean[itemId] = sanitized;
+      itemNotes[itemId] = JSON.stringify(sanitized);
+    }
+  }
+  saveLocalDefaultCustomFilters(clean);
+
+  if (currentDb) {
+    await upsertProjectDoc(DEFAULT_CONTACT_CF_DOC_ID, {
+      name: '__contact_custom_filters__',
+      contractNumber: '__contact_cf__',
+      eanCode: DEFAULT_CONTACT_ID,
+      installedPowerKw: 0,
+      itemNotes,
+    });
+  }
+
+  return clean;
+}
+
+export async function createContactProfile(input: {
+  name: string;
+  order: number;
+  copyFrom?: {
+    contact: ContactProfile;
+    items: ChecklistItemTemplate[];
+    includeItems: boolean;
+  };
+}): Promise<{ contact: ContactProfile; copiedItems: ChecklistItemTemplate[] }> {
+  const contactId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const safeName = input.name.trim().slice(0, 200) || 'Nový kontakt';
+  const copySource = input.copyFrom;
+
+  const filterSchema: FilterParamDefinition[] = copySource
+    ? (JSON.parse(JSON.stringify(copySource.contact.filterSchema)) as FilterParamDefinition[])
+    : [];
+  const groups: PhaseGroup[] = copySource
+    ? copySource.contact.groups.map((g) => ({ ...g }))
+    : [];
+
+  const contact: ContactProfile = {
+    id: contactId,
+    name: safeName,
+    order: input.order,
+    isDefault: false,
+    filterSchema,
+    groups,
+  };
+
+  const nowIso = new Date().toISOString();
+  const uid = currentAuth?.currentUser?.uid || 'local-user';
+  const copiedItems: ChecklistItemTemplate[] =
+    copySource && copySource.includeItems
+      ? copySource.items.map((src, idx) => {
+          const newId = `ci-${Date.now().toString(36)}-${idx.toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+          const srcFilterValues = sanitizeFilterValuesMap(
+            src.filterValues ?? legacyItemToFilterValues(src)
+          );
+          return {
+            ...src,
+            id: newId,
+            filterValues: srcFilterValues,
+            createdBy: uid,
+            updatedAtIso: nowIso,
+          };
+        })
+      : [];
+
+  await saveContactProfile(contact);
+
+  const localMap = loadLocalContactItemsMap();
+  localMap[contactId] = [...copiedItems].sort((a, b) => a.order - b.order);
+  saveLocalContactItemsMap(localMap);
+
+  if (currentDb && copiedItems.length > 0) {
+    const chunkSize = 400;
+    for (let i = 0; i < copiedItems.length; i += chunkSize) {
+      const chunk = copiedItems.slice(i, i + chunkSize);
+      const batch = writeBatch(currentDb);
+      for (const item of chunk) {
+        const ref = doc(currentDb, 'projects', `${CONTACT_ITEM_PREFIX}${item.id}`);
+        const baseFields = buildProjectWrapperFields({
+          name: item.title || 'Podmínka',
+          contractNumber: contactId,
+          eanCode: item.phase,
+          installedPowerKw: item.order,
+          itemNotes: {
+            payload: JSON.stringify(item),
+          },
+        });
+        batch.set(ref, {
+          ...baseFields,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  return { contact, copiedItems };
+}
+
+export async function deleteContactProfile(contactId: string, itemIds: string[]): Promise<void> {
+  if (contactId === DEFAULT_CONTACT_ID) {
+    throw new Error('Výchozí kontakt nelze odstranit.');
+  }
+
+  const nextContacts = loadLocalContacts().filter((c) => c.id !== contactId);
+  saveLocalContacts(nextContacts);
+
+  const localMap = loadLocalContactItemsMap();
+  delete localMap[contactId];
+  saveLocalContactItemsMap(localMap);
+
+  if (currentDb) {
+    const docIdsToDelete = [
+      `${CONTACT_META_PREFIX}${contactId}`,
+      ...itemIds.map((id) => `${CONTACT_ITEM_PREFIX}${id}`),
+    ];
+    const chunkSize = 400;
+    for (let i = 0; i < docIdsToDelete.length; i += chunkSize) {
+      const chunk = docIdsToDelete.slice(i, i + chunkSize);
+      const batch = writeBatch(currentDb);
+      for (const docId of chunk) {
+        batch.delete(doc(currentDb, 'projects', docId));
+      }
+      await batch.commit();
+    }
+  }
+}
+
+export async function upsertContactChecklistItem(
+  contactId: string,
+  item: ChecklistItemTemplate,
+  isNew: boolean,
+  currentDefaultOverrides: Record<string, FilterValues>
+): Promise<{
+  item: ChecklistItemTemplate;
+  nextDefaultOverrides: Record<string, FilterValues>;
+}> {
+  const cleanFilterValues = sanitizeFilterValuesMap(
+    item.filterValues ?? legacyItemToFilterValues(item)
+  );
+  const split = splitFilterValuesForDefaultContact(cleanFilterValues);
+  const safeTitle = item.title.trim();
+  const safeDescription = item.description.trim() || safeTitle;
+
+  if (contactId === DEFAULT_CONTACT_ID) {
+    const savedLegacy = await upsertChecklistItem(
+      {
+        ...item,
+        title: safeTitle,
+        description: safeDescription,
+        customerTypes: split.customerTypes,
+        voltages: split.voltages,
+        rpRanges: split.rpRanges,
+        svrFilter: split.svrFilter,
+        vyrobnaTypes: split.vyrobnaTypes,
+        piRanges: split.piRanges,
+        rvRanges: split.rvRanges,
+        filterValues: cleanFilterValues,
+      },
+      isNew
+    );
+
+    const nextOverrides: Record<string, FilterValues> = { ...currentDefaultOverrides };
+    if (Object.keys(split.customOverrides).length > 0) {
+      nextOverrides[item.id] = split.customOverrides;
+    } else {
+      delete nextOverrides[item.id];
+    }
+
+    let persistedOverrides = currentDefaultOverrides;
+    if (JSON.stringify(nextOverrides) !== JSON.stringify(currentDefaultOverrides)) {
+      persistedOverrides = await saveDefaultCustomFilters(nextOverrides);
+    }
+
+    return {
+      item: { ...savedLegacy, filterValues: cleanFilterValues },
+      nextDefaultOverrides: persistedOverrides,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const uid = currentAuth?.currentUser?.uid || item.createdBy || 'local-user';
+  const updated: ChecklistItemTemplate = {
+    ...item,
+    title: safeTitle,
+    description: safeDescription,
+    customerTypes: split.customerTypes,
+    voltages: split.voltages,
+    rpRanges: split.rpRanges,
+    svrFilter: split.svrFilter,
+    vyrobnaTypes: split.vyrobnaTypes,
+    piRanges: split.piRanges,
+    rvRanges: split.rvRanges,
+    filterValues: cleanFilterValues,
+    createdBy: isNew ? uid : item.createdBy || uid,
+    updatedAtIso: nowIso,
+  };
+
+  if (currentDb) {
+    const ref = doc(currentDb, 'projects', `${CONTACT_ITEM_PREFIX}${updated.id}`);
+    const baseFields = buildProjectWrapperFields({
+      name: updated.title || 'Podmínka',
+      contractNumber: contactId,
+      eanCode: updated.phase,
+      installedPowerKw: updated.order,
+      itemNotes: {
+        payload: JSON.stringify(updated),
+      },
+    });
+    if (isNew) {
+      await setDoc(ref, {
+        ...baseFields,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...baseFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } else {
+    const localMap = loadLocalContactItemsMap();
+    const list = [...(localMap[contactId] ?? [])];
+    const idx = list.findIndex((i) => i.id === updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.push(updated);
+    }
+    list.sort((a, b) => a.order - b.order);
+    localMap[contactId] = list;
+    saveLocalContactItemsMap(localMap);
+  }
+
+  return {
+    item: updated,
+    nextDefaultOverrides: currentDefaultOverrides,
+  };
+}
+
+export async function removeContactChecklistItem(
+  contactId: string,
+  itemId: string,
+  currentDefaultOverrides: Record<string, FilterValues>
+): Promise<Record<string, FilterValues>> {
+  if (contactId === DEFAULT_CONTACT_ID) {
+    await removeChecklistItem(itemId);
+    if (itemId in currentDefaultOverrides) {
+      const nextOverrides = { ...currentDefaultOverrides };
+      delete nextOverrides[itemId];
+      return saveDefaultCustomFilters(nextOverrides);
+    }
+    return currentDefaultOverrides;
+  }
+
+  if (currentDb) {
+    await deleteDoc(doc(currentDb, 'projects', `${CONTACT_ITEM_PREFIX}${itemId}`));
+  } else {
+    const localMap = loadLocalContactItemsMap();
+    localMap[contactId] = (localMap[contactId] ?? []).filter((i) => i.id !== itemId);
+    saveLocalContactItemsMap(localMap);
+  }
+  return currentDefaultOverrides;
+}
+
+export async function removeContactChecklistItemsByIds(
+  contactId: string,
+  itemIds: string[],
+  currentDefaultOverrides: Record<string, FilterValues>
+): Promise<Record<string, FilterValues>> {
+  if (itemIds.length === 0) return currentDefaultOverrides;
+
+  if (contactId === DEFAULT_CONTACT_ID) {
+    await removeChecklistItemsByIds(itemIds);
+    const hasAffectedOverride = itemIds.some((id) => id in currentDefaultOverrides);
+    if (hasAffectedOverride) {
+      const nextOverrides = { ...currentDefaultOverrides };
+      for (const id of itemIds) {
+        delete nextOverrides[id];
+      }
+      return saveDefaultCustomFilters(nextOverrides);
+    }
+    return currentDefaultOverrides;
+  }
+
+  if (currentDb) {
+    const chunkSize = 400;
+    for (let i = 0; i < itemIds.length; i += chunkSize) {
+      const chunk = itemIds.slice(i, i + chunkSize);
+      const batch = writeBatch(currentDb);
+      for (const id of chunk) {
+        batch.delete(doc(currentDb, 'projects', `${CONTACT_ITEM_PREFIX}${id}`));
+      }
+      await batch.commit();
+    }
+  } else {
+    const idSet = new Set(itemIds);
+    const localMap = loadLocalContactItemsMap();
+    localMap[contactId] = (localMap[contactId] ?? []).filter((i) => !idSet.has(i.id));
+    saveLocalContactItemsMap(localMap);
+  }
+  return currentDefaultOverrides;
+}
+
+export async function reorderContactChecklistItems(
+  contactId: string,
+  updates: { id: string; phase: PhaseId; order: number }[],
+  currentItems: ChecklistItemTemplate[]
+): Promise<void> {
+  if (updates.length === 0) return;
+
+  if (contactId === DEFAULT_CONTACT_ID) {
+    await reorderChecklistItems(updates);
+    return;
+  }
+
+  const byId = new Map(updates.map((u) => [u.id, u]));
+  const nowIso = new Date().toISOString();
+
+  if (currentDb) {
+    const itemById = new Map(currentItems.map((it) => [it.id, it]));
+    const updatedList: ChecklistItemTemplate[] = [];
+    for (const u of updates) {
+      const existing = itemById.get(u.id);
+      if (!existing) continue;
+      updatedList.push({
+        ...existing,
+        phase: u.phase,
+        order: u.order,
+        updatedAtIso: nowIso,
+      });
+    }
+
+    const chunkSize = 400;
+    for (let i = 0; i < updatedList.length; i += chunkSize) {
+      const chunk = updatedList.slice(i, i + chunkSize);
+      const batch = writeBatch(currentDb);
+      for (const item of chunk) {
+        const ref = doc(currentDb, 'projects', `${CONTACT_ITEM_PREFIX}${item.id}`);
+        const baseFields = buildProjectWrapperFields({
+          name: item.title || 'Podmínka',
+          contractNumber: contactId,
+          eanCode: item.phase,
+          installedPowerKw: item.order,
+          itemNotes: {
+            payload: JSON.stringify(item),
+          },
+        });
+        batch.update(ref, {
+          ...baseFields,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } else {
+    const localMap = loadLocalContactItemsMap();
+    const list = (localMap[contactId] ?? currentItems)
+      .map((item) => {
+        const u = byId.get(item.id);
+        return u ? { ...item, phase: u.phase, order: u.order, updatedAtIso: nowIso } : item;
+      })
+      .sort((a, b) => a.order - b.order);
+    localMap[contactId] = list;
+    saveLocalContactItemsMap(localMap);
+  }
+}
+
+export async function saveContactGroups(
+  contact: ContactProfile,
+  nextGroups: PhaseGroup[]
+): Promise<void> {
+  if (contact.id === DEFAULT_CONTACT_ID) {
+    await saveGroups(nextGroups);
+    return;
+  }
+  await saveContactProfile({
+    ...contact,
+    groups: nextGroups,
+  });
 }
