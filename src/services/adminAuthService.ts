@@ -1,7 +1,7 @@
 export type AdminRole = 'admin' | 'superadmin';
 
 const HASH_SALT = 'cez-podminky-pripojeni-v1:';
-const SS_ADMIN_SESSION_KEY = 'cez_pripojeni_admin_session_v1';
+export const ADMIN_SESSION_STORAGE_KEY = 'cez_pripojeni_admin_session_v1';
 const LS_ADMIN_HASH_CACHE_KEY = 'cez_pripojeni_admin_hash_v1';
 
 // Immutable superadmin password hash (cannot be changed in the app)
@@ -17,6 +17,7 @@ export const MIN_ADMIN_PASSWORD_LENGTH = 4;
 interface StoredAdminSession {
   role: AdminRole;
   adminHash: string;
+  tabOnly?: boolean;
 }
 
 const SHA256_K = new Uint32Array([
@@ -166,38 +167,173 @@ export function saveCachedAdminHash(hash: string | null): void {
   }
 }
 
-export function saveAdminSession(role: AdminRole, storedAdminHash: string | null): void {
+function parseStoredSession(raw: string | null): StoredAdminSession | null {
+  if (!raw) return null;
   try {
-    const payload: StoredAdminSession = {
-      role,
-      adminHash: getEffectiveAdminHash(storedAdminHash),
-    };
-    sessionStorage.setItem(SS_ADMIN_SESSION_KEY, JSON.stringify(payload));
+    const parsed = JSON.parse(raw) as Partial<StoredAdminSession> | null;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      (parsed.role === 'admin' || parsed.role === 'superadmin') &&
+      typeof parsed.adminHash === 'string'
+    ) {
+      return {
+        role: parsed.role,
+        adminHash: parsed.adminHash,
+        ...(parsed.tabOnly === true ? { tabOnly: true } : {}),
+      };
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  return null;
+}
+
+function validateStoredSession(
+  parsed: StoredAdminSession,
+  storedAdminHash: string | null
+): AdminRole | null {
+  if (parsed.role === 'superadmin') {
+    return 'superadmin';
+  }
+  if (parsed.role === 'admin' && parsed.adminHash === getEffectiveAdminHash(storedAdminHash)) {
+    return 'admin';
+  }
+  return null;
+}
+
+export function isAdminSessionPersistent(): boolean {
+  try {
+    if (localStorage.getItem(ADMIN_SESSION_STORAGE_KEY) !== null) {
+      return true;
+    }
+  } catch {
+    // Ignore localStorage errors
+  }
+
+  try {
+    const parsed = parseStoredSession(sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY));
+    if (parsed?.tabOnly === true) {
+      return false;
+    }
   } catch {
     // Ignore sessionStorage errors
+  }
+
+  return true;
+}
+
+export function saveAdminSession(
+  role: AdminRole,
+  storedAdminHash: string | null,
+  persistent = true
+): void {
+  const effectiveHash = getEffectiveAdminHash(storedAdminHash);
+  const payload: StoredAdminSession = {
+    role,
+    adminHash: effectiveHash,
+    ...(persistent ? {} : { tabOnly: true }),
+  };
+  const serialized = JSON.stringify(payload);
+
+  if (persistent) {
+    let savedToLocal = false;
+    try {
+      localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, serialized);
+      savedToLocal = true;
+    } catch {
+      // Fall back to sessionStorage below
+    }
+
+    if (savedToLocal) {
+      try {
+        sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore sessionStorage errors
+      }
+      return;
+    }
+
+    try {
+      sessionStorage.setItem(
+        ADMIN_SESSION_STORAGE_KEY,
+        JSON.stringify({ role, adminHash: effectiveHash, tabOnly: true })
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    return;
+  }
+
+  try {
+    sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignore sessionStorage errors
+  }
+
+  try {
+    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore localStorage errors
   }
 }
 
 export function loadAdminSession(storedAdminHash: string | null): AdminRole | null {
   try {
-    const raw = sessionStorage.getItem(SS_ADMIN_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredAdminSession>;
-    if (parsed.role === 'superadmin') {
-      return 'superadmin';
+    const parsedLocal = parseStoredSession(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY));
+    if (parsedLocal) {
+      const role = validateStoredSession(parsedLocal, storedAdminHash);
+      if (role) return role;
     }
-    if (parsed.role === 'admin' && parsed.adminHash === getEffectiveAdminHash(storedAdminHash)) {
-      return 'admin';
+  } catch {
+    // Ignore localStorage errors
+  }
+
+  try {
+    const parsedSession = parseStoredSession(sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY));
+    if (parsedSession) {
+      const role = validateStoredSession(parsedSession, storedAdminHash);
+      if (role) {
+        if (!parsedSession.tabOnly) {
+          let migrated = false;
+          try {
+            localStorage.setItem(
+              ADMIN_SESSION_STORAGE_KEY,
+              JSON.stringify({
+                role: parsedSession.role,
+                adminHash: parsedSession.adminHash,
+              })
+            );
+            migrated = true;
+          } catch {
+            // Keep sessionStorage copy if localStorage is unavailable
+          }
+          if (migrated) {
+            try {
+              sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+            } catch {
+              // Ignore sessionStorage errors
+            }
+          }
+        }
+        return role;
+      }
     }
   } catch {
     // Ignore sessionStorage errors
   }
+
   return null;
 }
 
 export function clearAdminSession(): void {
   try {
-    sessionStorage.removeItem(SS_ADMIN_SESSION_KEY);
+    localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore localStorage errors
+  }
+  try {
+    sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   } catch {
     // Ignore sessionStorage errors
   }

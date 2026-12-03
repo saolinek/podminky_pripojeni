@@ -6,7 +6,6 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   type Auth,
-  type User,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -345,9 +344,11 @@ let currentApp: FirebaseApp | null = null;
 let currentAuth: Auth | null = null;
 let currentDb: Firestore | null = null;
 let currentConfig: FirebaseClientConfig | null = null;
+let unsubAuth: (() => void) | null = null;
 let unsubItems: (() => void) | null = null;
 let unsubProjects: (() => void) | null = null;
 let unsubAdminConfig: (() => void) | null = null;
+let connectionGen = 0;
 let groupsDocExistsInFirestore = false;
 
 function isBuiltInPhase(phase: string): phase is BuiltInPhaseId {
@@ -736,6 +737,11 @@ function timestampToIso(val: unknown): string {
 // Firebase Connection & Real-time Listeners
 // ============================================================================
 export async function disconnectFirebase(): Promise<void> {
+  connectionGen++;
+  if (unsubAuth) {
+    unsubAuth();
+    unsubAuth = null;
+  }
   if (unsubItems) {
     unsubItems();
     unsubItems = null;
@@ -777,6 +783,12 @@ export async function connectAndSubscribeFirebase(
     onContactItemsUpdate?: (itemsByContact: Record<string, ChecklistItemTemplate[]>) => void;
   }
 ): Promise<void> {
+  const myGen = ++connectionGen;
+
+  if (unsubAuth) {
+    unsubAuth();
+    unsubAuth = null;
+  }
   if (unsubItems) {
     unsubItems();
     unsubItems = null;
@@ -794,11 +806,12 @@ export async function connectAndSubscribeFirebase(
   for (const existing of getApps()) {
     await deleteApp(existing);
   }
+  if (myGen !== connectionGen) return;
 
   currentConfig = cfg;
   localStorage.setItem(LS_FIREBASE_CFG, JSON.stringify(cfg));
 
-  currentApp = initializeApp({
+  const app = initializeApp({
     apiKey: cfg.apiKey,
     authDomain: cfg.authDomain,
     projectId: cfg.projectId,
@@ -807,19 +820,27 @@ export async function connectAndSubscribeFirebase(
     appId: cfg.appId,
   });
 
-  currentAuth = getAuth(currentApp);
-  currentDb =
+  const auth = getAuth(app);
+  const db =
     cfg.databaseId && cfg.databaseId !== '(default)'
-      ? getFirestore(currentApp, cfg.databaseId)
-      : getFirestore(currentApp);
+      ? getFirestore(app, cfg.databaseId)
+      : getFirestore(app);
 
-  let authUser: User | null = currentAuth.currentUser;
+  currentApp = app;
+  currentAuth = auth;
+
+  try {
+    await auth.authStateReady();
+  } catch {
+    // Proceed to check currentUser / anonymous sign-in
+  }
+  if (myGen !== connectionGen) return;
+
   let authWarning = '';
 
-  if (!authUser) {
+  if (!auth.currentUser) {
     try {
-      const cred = await signInAnonymously(currentAuth);
-      authUser = cred.user;
+      await signInAnonymously(auth);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       authWarning = msg.includes('admin-restricted-operation') || msg.includes('configuration-not-found')
@@ -827,8 +848,11 @@ export async function connectAndSubscribeFirebase(
         : `Upozornění přihlášení: ${msg}`;
     }
   }
+  if (myGen !== connectionGen) return;
 
-  onAuthStateChanged(currentAuth, (user) => {
+  currentDb = db;
+
+  unsubAuth = onAuthStateChanged(auth, (user) => {
     callbacks.onStateChange({
       mode: 'firebase',
       connected: Boolean(currentDb),
@@ -839,22 +863,23 @@ export async function connectAndSubscribeFirebase(
     });
   });
 
-  const db = currentDb;
-
   // Check if checklist_items collection is empty; if so, seed ČEZ Distribuce defaults
   try {
     const existingSnap = await getDocs(collection(db, 'checklist_items'));
+    if (myGen !== connectionGen) return;
     if (existingSnap.empty) {
       await seedDefaultsToFirestore();
+      if (myGen !== connectionGen) return;
     }
   } catch (err: unknown) {
+    if (myGen !== connectionGen) return;
     const msg = err instanceof Error ? err.message : String(err);
     callbacks.onStateChange({
       mode: 'firebase',
       connected: false,
       projectId: cfg.projectId,
-      uid: currentAuth.currentUser?.uid || '',
-      authEmail: currentAuth.currentUser?.email || '',
+      uid: auth.currentUser?.uid || '',
+      authEmail: auth.currentUser?.email || '',
       error: authWarning || `Chyba přístupu do Firestore: ${msg}`,
     });
     return;
@@ -949,6 +974,9 @@ export async function connectAndSubscribeFirebase(
   unsubAdminConfig = onSnapshot(
     adminDocRef,
     (docSnap) => {
+      if (docSnap.metadata.fromCache && !docSnap.exists()) {
+        return;
+      }
       const notes = docSnap.exists() ? docSnap.data()?.itemNotes : null;
       const hash =
         notes && typeof notes === 'object' && typeof notes.adminPasswordHash === 'string'

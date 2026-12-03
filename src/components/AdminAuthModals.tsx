@@ -9,7 +9,7 @@ interface AdminLoginModalProps {
   title?: string;
   description?: string;
   onClose: () => void;
-  onAuthenticate: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onAuthenticate: (password: string, remember: boolean) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -19,6 +19,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   onAuthenticate,
 }) => {
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -40,7 +41,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setSubmitting(true);
     setError('');
     try {
-      const res = await onAuthenticate(password);
+      const res = await onAuthenticate(password, rememberMe);
       if (!res.ok) {
         setError(res.error || 'Nesprávné heslo.');
       }
@@ -110,6 +111,16 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               </button>
             </div>
           </div>
+
+          <label className="flag-toggle" style={{ marginTop: '-0.35rem', marginBottom: '0.6rem' }}>
+            <input
+              id="chk-admin-remember-me"
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+            />
+            <span>Zůstat přihlášen na tomto zařízení</span>
+          </label>
 
           {error && (
             <div className="reg-alert danger" role="alert">

@@ -52,12 +52,15 @@ import {
   upsertContactChecklistItem,
 } from './services/firebaseService';
 import {
+  ADMIN_SESSION_STORAGE_KEY,
   type AdminRole,
   clearAdminSession,
   hashPassword,
+  isAdminSessionPersistent,
   loadAdminSession,
   loadCachedAdminHash,
   saveAdminSession,
+  saveCachedAdminHash,
   verifyCanChangeAdminPassword,
   verifyLoginPassword,
 } from './services/adminAuthService';
@@ -137,6 +140,7 @@ export function App() {
   });
 
   const [adminHash, setAdminHash] = useState<string | null>(() => loadCachedAdminHash());
+  const adminHashRef = useRef<string | null>(adminHash);
   const adminHashSyncedRef = useRef(false);
   const [adminRole, setAdminRole] = useState<AdminRole | null>(() =>
     loadAdminSession(loadCachedAdminHash())
@@ -232,6 +236,36 @@ export function App() {
     adminRoleRef.current = adminRole;
   }, [adminRole]);
 
+  useEffect(() => {
+    adminHashRef.current = adminHash;
+  }, [adminHash]);
+
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== ADMIN_SESSION_STORAGE_KEY) return;
+      const effectiveHash = loadCachedAdminHash();
+      if (effectiveHash !== adminHashRef.current) {
+        adminHashRef.current = effectiveHash;
+        setAdminHash(effectiveHash);
+      }
+      const nextRole = loadAdminSession(effectiveHash);
+      if (nextRole !== adminRoleRef.current) {
+        adminRoleRef.current = nextRole;
+        setAdminRole(nextRole);
+        if (nextRole === null) {
+          setEditingTemplateFromChecklist(null);
+          setShowChangePasswordModal(false);
+          setShowFilterEditorModal(false);
+          setActiveTab((prev) => (prev === 'DATABASE' ? 'CHECKLIST' : prev));
+        } else {
+          setShowAdminLoginModal(false);
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
   }, []);
@@ -245,14 +279,23 @@ export function App() {
   const handleAdminHashSync = useCallback(
     (cloudHash: string | null) => {
       adminHashSyncedRef.current = true;
+      adminHashRef.current = cloudHash;
       setAdminHash(cloudHash);
       if (adminRoleRef.current === 'admin' && loadAdminSession(cloudHash) !== 'admin') {
         clearAdminSession();
+        adminRoleRef.current = null;
         setAdminRole(null);
+        setEditingTemplateFromChecklist(null);
         setShowChangePasswordModal(false);
         setShowFilterEditorModal(false);
         setActiveTab((prev) => (prev === 'DATABASE' ? 'CHECKLIST' : prev));
         showToast('Heslo admina bylo změněno. Přihlaste se prosím znovu.');
+      } else if (adminRoleRef.current === null) {
+        const restored = loadAdminSession(cloudHash);
+        if (restored) {
+          adminRoleRef.current = restored;
+          setAdminRole(restored);
+        }
       }
     },
     [showToast]
@@ -311,13 +354,15 @@ export function App() {
   };
 
   const handleAdminLogin = async (
-    password: string
+    password: string,
+    remember = true
   ): Promise<{ ok: boolean; error?: string }> => {
-    let latestHash = adminHash;
+    let latestHash = adminHashRef.current;
     if (!adminHashSyncedRef.current && isFirebaseConnected()) {
       try {
         latestHash = await fetchAdminPasswordHash();
         adminHashSyncedRef.current = true;
+        adminHashRef.current = latestHash;
         setAdminHash(latestHash);
       } catch {
         // Fallback to cached hash if fetch transiently fails
@@ -336,7 +381,9 @@ export function App() {
       };
     }
 
-    saveAdminSession(role, latestHash);
+    saveCachedAdminHash(latestHash);
+    saveAdminSession(role, latestHash, remember);
+    adminRoleRef.current = role;
     setAdminRole(role);
     setShowAdminLoginModal(false);
     if (loginIntent === 'DATABASE') {
@@ -356,11 +403,12 @@ export function App() {
       return { ok: false, error: 'Nejste přihlášen jako správce.' };
     }
 
-    let latestHash = adminHash;
+    let latestHash = adminHashRef.current;
     if (!adminHashSyncedRef.current && isFirebaseConnected()) {
       try {
         latestHash = await fetchAdminPasswordHash();
         adminHashSyncedRef.current = true;
+        adminHashRef.current = latestHash;
         setAdminHash(latestHash);
       } catch {
         // Keep current hash
@@ -372,15 +420,30 @@ export function App() {
     }
 
     const nextHash = hashPassword(newPassword);
-    await saveAdminPasswordHash(nextHash);
+    const wasPersistent = isAdminSessionPersistent();
+
+    saveCachedAdminHash(nextHash);
+    saveAdminSession(adminRole, nextHash, wasPersistent);
+    adminHashRef.current = nextHash;
     setAdminHash(nextHash);
-    saveAdminSession(adminRole, nextHash);
+
+    try {
+      await saveAdminPasswordHash(nextHash);
+    } catch (err) {
+      saveCachedAdminHash(latestHash);
+      saveAdminSession(adminRole, latestHash, wasPersistent);
+      adminHashRef.current = latestHash;
+      setAdminHash(latestHash);
+      throw err;
+    }
+
     showToast('Heslo admina bylo úspěšně změněno.');
     return { ok: true };
   };
 
   const handleAdminLogout = () => {
     clearAdminSession();
+    adminRoleRef.current = null;
     setAdminRole(null);
     setEditingTemplateFromChecklist(null);
     setShowChangePasswordModal(false);
