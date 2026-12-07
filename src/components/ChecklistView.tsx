@@ -15,6 +15,7 @@ import {
   type PhaseGroup,
   type PhaseId,
 } from '../types';
+import type { ChecklistStatusFilter } from '../services/workspaceStateService';
 
 interface ChecklistViewProps {
   filterSchema: FilterParamDefinition[];
@@ -23,13 +24,17 @@ interface ChecklistViewProps {
   allItems: ChecklistItemTemplate[];
   checkedIds: string[];
   itemNotes: Record<string, string>;
+  searchQuery: string;
+  statusFilter: ChecklistStatusFilter;
+  collapsedPhases: Record<string, boolean>;
   isAdmin: boolean;
   onToggleCheck: (itemId: string) => void;
   onSaveItemNote: (itemId: string, note: string) => void;
+  onSearchQueryChange: (query: string) => void;
+  onStatusFilterChange: (status: ChecklistStatusFilter) => void;
+  onTogglePhase: (phaseId: PhaseId) => void;
   onEditTemplateItem: (item: ChecklistItemTemplate) => void;
 }
-
-type StatusFilter = 'ALL' | 'TODO' | 'DONE';
 
 export const ChecklistView: React.FC<ChecklistViewProps> = ({
   filterSchema,
@@ -38,14 +43,17 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   allItems,
   checkedIds,
   itemNotes,
+  searchQuery,
+  statusFilter,
+  collapsedPhases,
   isAdmin,
   onToggleCheck,
   onSaveItemNote,
+  onSearchQueryChange,
+  onStatusFilterChange,
+  onTogglePhase,
   onEditTemplateItem,
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const [collapsedPhases, setCollapsedPhases] = useState<Record<string, boolean>>({});
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
@@ -82,10 +90,6 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
       );
     });
   }, [matchingItems, checkedSet, statusFilter, searchQuery, itemNotes]);
-
-  const togglePhase = (phaseId: PhaseId) => {
-    setCollapsedPhases((prev) => ({ ...prev, [phaseId]: !prev[phaseId] }));
-  };
 
   const startEditingNote = (itemId: string) => {
     setEditingNoteId(itemId);
@@ -126,7 +130,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             id="input-search-checklist"
             type="search"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder="Hledat…"
           />
         </div>
@@ -136,7 +140,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             id="filter-btn-all"
             type="button"
             className={`filter-pill ${statusFilter === 'ALL' ? 'active' : ''}`}
-            onClick={() => setStatusFilter('ALL')}
+            onClick={() => onStatusFilterChange('ALL')}
           >
             Vše <span className="count">{matchingItems.length}</span>
           </button>
@@ -144,7 +148,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             id="filter-btn-todo"
             type="button"
             className={`filter-pill ${statusFilter === 'TODO' ? 'active' : ''}`}
-            onClick={() => setStatusFilter('TODO')}
+            onClick={() => onStatusFilterChange('TODO')}
           >
             Zbývá <span className="count">{matchingItems.length - completedCount}</span>
           </button>
@@ -152,7 +156,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             id="filter-btn-done"
             type="button"
             className={`filter-pill ${statusFilter === 'DONE' ? 'active' : ''}`}
-            onClick={() => setStatusFilter('DONE')}
+            onClick={() => onStatusFilterChange('DONE')}
           >
             Hotovo <span className="count">{completedCount}</span>
           </button>
@@ -181,7 +185,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                   id={`phase-toggle-${phase.id}`}
                   type="button"
                   className={`phase-header ${isCollapsed ? 'collapsed' : ''}`}
-                  onClick={() => togglePhase(phase.id)}
+                  onClick={() => onTogglePhase(phase.id)}
                 >
                   <div className="phase-header-left">
                     <span className={`phase-step-num ${phaseAllDone ? 'done' : ''}`}>

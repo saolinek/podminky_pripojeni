@@ -66,6 +66,13 @@ import {
 } from './services/adminAuthService';
 import { sendFeedbackEmailNotification } from './services/feedbackNotificationService';
 import { downloadStandaloneContactHtml } from './services/htmlExportService';
+import {
+  type ChecklistStatusFilter,
+  DEFAULT_CHECKLIST_VIEW_STATE,
+  loadWorkspaceState,
+  type PersistedWorkspaceState,
+  saveWorkspaceState,
+} from './services/workspaceStateService';
 import { PlantConfigurator } from './components/PlantConfigurator';
 import { ChecklistView } from './components/ChecklistView';
 import { TemplateDatabaseView } from './components/TemplateDatabaseView';
@@ -122,13 +129,13 @@ export function App() {
     loadLocalFeedback()
   );
 
-  const [filterValuesByContact, setFilterValuesByContact] = useState<
-    Record<string, FilterValues>
-  >({});
-  const [checkedIdsByContact, setCheckedIdsByContact] = useState<Record<string, string[]>>({});
-  const [itemNotesByContact, setItemNotesByContact] = useState<
-    Record<string, Record<string, string>>
-  >({});
+  const [workspaceState, setWorkspaceState] = useState<PersistedWorkspaceState>(() =>
+    loadWorkspaceState()
+  );
+
+  useEffect(() => {
+    saveWorkspaceState(workspaceState);
+  }, [workspaceState]);
 
   const [dbState, setDbState] = useState<DbConnectionState>({
     mode: 'local',
@@ -189,19 +196,24 @@ export function App() {
 
   const activeFilterValues = useMemo(() => {
     const raw =
-      filterValuesByContact[activeContact.id] ??
+      workspaceState.filterValuesByContact[activeContact.id] ??
       getDefaultFilterValues(activeContact.filterSchema);
     return normalizeFilterValues(raw, activeContact.filterSchema);
-  }, [filterValuesByContact, activeContact]);
+  }, [workspaceState.filterValuesByContact, activeContact]);
 
   const activeCheckedIds = useMemo(
-    () => checkedIdsByContact[activeContact.id] ?? [],
-    [checkedIdsByContact, activeContact.id]
+    () => workspaceState.checkedIdsByContact[activeContact.id] ?? [],
+    [workspaceState.checkedIdsByContact, activeContact.id]
   );
 
   const activeItemNotes = useMemo(
-    () => itemNotesByContact[activeContact.id] ?? {},
-    [itemNotesByContact, activeContact.id]
+    () => workspaceState.itemNotesByContact[activeContact.id] ?? {},
+    [workspaceState.itemNotesByContact, activeContact.id]
+  );
+
+  const activeChecklistView = useMemo(
+    () => workspaceState.checklistViewByContact[activeContact.id] ?? DEFAULT_CHECKLIST_VIEW_STATE,
+    [workspaceState.checklistViewByContact, activeContact.id]
   );
 
   useEffect(() => {
@@ -536,6 +548,22 @@ export function App() {
         delete next[contactId];
         return next;
       });
+      setWorkspaceState((prev) => {
+        const nextFilters = { ...prev.filterValuesByContact };
+        const nextChecked = { ...prev.checkedIdsByContact };
+        const nextNotes = { ...prev.itemNotesByContact };
+        const nextViews = { ...prev.checklistViewByContact };
+        delete nextFilters[contactId];
+        delete nextChecked[contactId];
+        delete nextNotes[contactId];
+        delete nextViews[contactId];
+        return {
+          filterValuesByContact: nextFilters,
+          checkedIdsByContact: nextChecked,
+          itemNotesByContact: nextNotes,
+          checklistViewByContact: nextViews,
+        };
+      });
       if (activeContact.id === contactId) {
         setActiveContactId(DEFAULT_CONTACT_ID);
         saveActiveContactId(DEFAULT_CONTACT_ID);
@@ -568,18 +596,22 @@ export function App() {
     };
     setContacts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     await saveContactProfile(updated);
-    setFilterValuesByContact((prev) => ({
+    setWorkspaceState((prev) => ({
       ...prev,
-      [updated.id]: normalizeFilterValues(
-        prev[updated.id] ?? getDefaultFilterValues(nextSchema),
-        nextSchema
-      ),
+      filterValuesByContact: {
+        ...prev.filterValuesByContact,
+        [updated.id]: normalizeFilterValues(
+          prev.filterValuesByContact[updated.id] ?? getDefaultFilterValues(nextSchema),
+          nextSchema
+        ),
+      },
     }));
     showToast(`Filtry pro „${updated.name}“ uloženy.`);
   };
 
   const handleExportHtml = () => {
     const filename = downloadStandaloneContactHtml({
+      contactId: activeContact.id,
       contactName: activeContact.name,
       filterSchema: activeContact.filterSchema,
       groups: activeGroups,
@@ -588,6 +620,9 @@ export function App() {
       defaultFilterValues: getDefaultFilterValues(activeContact.filterSchema),
       initialCheckedIds: activeCheckedIds,
       initialItemNotes: activeItemNotes,
+      initialStatusFilter: activeChecklistView.statusFilter,
+      initialSearchQuery: activeChecklistView.searchQuery,
+      initialCollapsedPhases: activeChecklistView.collapsedPhases,
       theme,
     });
     showToast(`Exportováno: ${filename}`);
@@ -595,42 +630,106 @@ export function App() {
 
   const handleToggleCheck = (itemId: string) => {
     const cid = activeContact.id;
-    setCheckedIdsByContact((prev) => {
-      const cur = prev[cid] ?? [];
+    setWorkspaceState((prev) => {
+      const cur = prev.checkedIdsByContact[cid] ?? [];
       const next = cur.includes(itemId) ? cur.filter((x) => x !== itemId) : [...cur, itemId];
-      return { ...prev, [cid]: next };
+      return {
+        ...prev,
+        checkedIdsByContact: { ...prev.checkedIdsByContact, [cid]: next },
+      };
     });
   };
 
   const handleSaveItemNote = (itemId: string, note: string) => {
     const cid = activeContact.id;
-    setItemNotesByContact((prev) => {
-      const curNotes = { ...(prev[cid] ?? {}) };
+    setWorkspaceState((prev) => {
+      const curNotes = { ...(prev.itemNotesByContact[cid] ?? {}) };
       if (note) {
         curNotes[itemId] = note;
       } else {
         delete curNotes[itemId];
       }
-      return { ...prev, [cid]: curNotes };
+      return {
+        ...prev,
+        itemNotesByContact: { ...prev.itemNotesByContact, [cid]: curNotes },
+      };
     });
     showToast('Poznámka uložena.');
   };
 
   const handleFilterValuesChange = (nextValues: FilterValues) => {
-    setFilterValuesByContact((prev) => ({
+    const cid = activeContact.id;
+    setWorkspaceState((prev) => ({
       ...prev,
-      [activeContact.id]: nextValues,
+      filterValuesByContact: {
+        ...prev.filterValuesByContact,
+        [cid]: nextValues,
+      },
     }));
+  };
+
+  const handleSearchQueryChange = (searchQuery: string) => {
+    const cid = activeContact.id;
+    setWorkspaceState((prev) => {
+      const cur = prev.checklistViewByContact[cid] ?? DEFAULT_CHECKLIST_VIEW_STATE;
+      return {
+        ...prev,
+        checklistViewByContact: {
+          ...prev.checklistViewByContact,
+          [cid]: { ...cur, searchQuery },
+        },
+      };
+    });
+  };
+
+  const handleStatusFilterChange = (statusFilter: ChecklistStatusFilter) => {
+    const cid = activeContact.id;
+    setWorkspaceState((prev) => {
+      const cur = prev.checklistViewByContact[cid] ?? DEFAULT_CHECKLIST_VIEW_STATE;
+      return {
+        ...prev,
+        checklistViewByContact: {
+          ...prev.checklistViewByContact,
+          [cid]: { ...cur, statusFilter },
+        },
+      };
+    });
+  };
+
+  const handleTogglePhase = (phaseId: PhaseId) => {
+    const cid = activeContact.id;
+    setWorkspaceState((prev) => {
+      const cur = prev.checklistViewByContact[cid] ?? DEFAULT_CHECKLIST_VIEW_STATE;
+      const nextCollapsed = { ...cur.collapsedPhases };
+      if (nextCollapsed[phaseId]) {
+        delete nextCollapsed[phaseId];
+      } else {
+        nextCollapsed[phaseId] = true;
+      }
+      return {
+        ...prev,
+        checklistViewByContact: {
+          ...prev.checklistViewByContact,
+          [cid]: { ...cur, collapsedPhases: nextCollapsed },
+        },
+      };
+    });
   };
 
   const handleResetConfigurator = () => {
     const cid = activeContact.id;
-    setFilterValuesByContact((prev) => ({
-      ...prev,
-      [cid]: getDefaultFilterValues(activeContact.filterSchema),
+    setWorkspaceState((prev) => ({
+      filterValuesByContact: {
+        ...prev.filterValuesByContact,
+        [cid]: getDefaultFilterValues(activeContact.filterSchema),
+      },
+      checkedIdsByContact: { ...prev.checkedIdsByContact, [cid]: [] },
+      itemNotesByContact: { ...prev.itemNotesByContact, [cid]: {} },
+      checklistViewByContact: {
+        ...prev.checklistViewByContact,
+        [cid]: { ...DEFAULT_CHECKLIST_VIEW_STATE, collapsedPhases: {} },
+      },
     }));
-    setCheckedIdsByContact((prev) => ({ ...prev, [cid]: [] }));
-    setItemNotesByContact((prev) => ({ ...prev, [cid]: {} }));
     showToast('Konfigurátor obnoven.');
   };
 
@@ -936,9 +1035,15 @@ export function App() {
               allItems={activeItems}
               checkedIds={activeCheckedIds}
               itemNotes={activeItemNotes}
+              searchQuery={activeChecklistView.searchQuery}
+              statusFilter={activeChecklistView.statusFilter}
+              collapsedPhases={activeChecklistView.collapsedPhases}
               isAdmin={adminRole !== null}
               onToggleCheck={handleToggleCheck}
               onSaveItemNote={handleSaveItemNote}
+              onSearchQueryChange={handleSearchQueryChange}
+              onStatusFilterChange={handleStatusFilterChange}
+              onTogglePhase={handleTogglePhase}
               onEditTemplateItem={(item) => {
                 if (!adminRole) {
                   setLoginIntent('DATABASE');

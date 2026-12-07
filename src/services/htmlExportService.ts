@@ -9,6 +9,7 @@ import {
 } from '../types';
 
 export interface ExportContactHtmlParams {
+  contactId?: string;
   contactName: string;
   filterSchema: FilterParamDefinition[];
   groups: PhaseGroup[];
@@ -17,6 +18,9 @@ export interface ExportContactHtmlParams {
   defaultFilterValues: FilterValues;
   initialCheckedIds: string[];
   initialItemNotes: Record<string, string>;
+  initialStatusFilter?: 'ALL' | 'TODO' | 'DONE';
+  initialSearchQuery?: string;
+  initialCollapsedPhases?: Record<string, boolean>;
   theme: 'light' | 'dark';
 }
 
@@ -54,6 +58,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
   const cleanCss = appCss.replace(/<\/style>/gi, '<\\/style>');
 
   const exportPayload = {
+    contactId: params.contactId || safeName,
     contactName: safeName,
     filterSchema: params.filterSchema,
     groups: params.groups,
@@ -70,6 +75,12 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     defaultFilterValues: params.defaultFilterValues,
     initialCheckedIds: params.initialCheckedIds,
     initialItemNotes: params.initialItemNotes,
+    initialStatusFilter:
+      params.initialStatusFilter === 'TODO' || params.initialStatusFilter === 'DONE'
+        ? params.initialStatusFilter
+        : 'ALL',
+    initialSearchQuery: typeof params.initialSearchQuery === 'string' ? params.initialSearchQuery : '',
+    initialCollapsedPhases: params.initialCollapsedPhases || {},
     theme: safeTheme,
     legacyVyrobnaIds: [...LEGACY_VYROBNA_OPTION_IDS],
   };
@@ -447,13 +458,67 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     return true;
   }
 
+  var STORAGE_KEY = (function () {
+    var pathPart = '';
+    try {
+      pathPart = String(window.location.pathname || '').toLowerCase();
+    } catch (e) {
+      pathPart = '';
+    }
+    var idPart = String(PAYLOAD.contactId || PAYLOAD.contactName || 'kontakt');
+    return 'cez_pripojeni_export_state_v1::' + idPart + '::' + pathPart;
+  })();
+
+  function loadSavedState() {
+    try {
+      var raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveState() {
+    try {
+      var checkedIds = [];
+      for (var k in state.checkedMap) {
+        if (Object.prototype.hasOwnProperty.call(state.checkedMap, k) && state.checkedMap[k]) {
+          checkedIds.push(k);
+        }
+      }
+      var collapsed = {};
+      for (var pk in state.collapsedPhases) {
+        if (Object.prototype.hasOwnProperty.call(state.collapsedPhases, pk) && state.collapsedPhases[pk]) {
+          collapsed[pk] = true;
+        }
+      }
+      var payloadToSave = {
+        theme: state.theme,
+        filterValues: state.filterValues,
+        checkedIds: checkedIds,
+        itemNotes: state.itemNotes,
+        searchQuery: state.searchQuery,
+        statusFilter: state.statusFilter,
+        collapsedPhases: collapsed
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payloadToSave));
+    } catch (e) {
+      // Ignore storage errors (e.g. restricted file:// storage or private browsing)
+    }
+  }
+
   var state = {
     theme: PAYLOAD.theme === 'dark' ? 'dark' : 'light',
     filterValues: normalizeFilterValues(PAYLOAD.initialFilterValues || {}, PAYLOAD.filterSchema || []),
     checkedMap: {},
     itemNotes: {},
-    searchQuery: '',
-    statusFilter: 'ALL',
+    searchQuery: typeof PAYLOAD.initialSearchQuery === 'string' ? PAYLOAD.initialSearchQuery : '',
+    statusFilter:
+      PAYLOAD.initialStatusFilter === 'TODO' || PAYLOAD.initialStatusFilter === 'DONE'
+        ? PAYLOAD.initialStatusFilter
+        : 'ALL',
     collapsedPhases: {},
     editingNoteId: null,
     noteDraft: ''
@@ -467,6 +532,52 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
   for (var nk in initNotes) {
     if (Object.prototype.hasOwnProperty.call(initNotes, nk) && initNotes[nk]) {
       state.itemNotes[nk] = String(initNotes[nk]);
+    }
+  }
+  var initCollapsed = PAYLOAD.initialCollapsedPhases || {};
+  for (var cp in initCollapsed) {
+    if (Object.prototype.hasOwnProperty.call(initCollapsed, cp) && initCollapsed[cp]) {
+      state.collapsedPhases[cp] = true;
+    }
+  }
+
+  var saved = loadSavedState();
+  if (saved) {
+    if (saved.theme === 'dark' || saved.theme === 'light') {
+      state.theme = saved.theme;
+    }
+    if (saved.filterValues && typeof saved.filterValues === 'object' && !Array.isArray(saved.filterValues)) {
+      state.filterValues = normalizeFilterValues(saved.filterValues, PAYLOAD.filterSchema || []);
+    }
+    if (Array.isArray(saved.checkedIds)) {
+      state.checkedMap = {};
+      for (var sci = 0; sci < saved.checkedIds.length; sci++) {
+        if (typeof saved.checkedIds[sci] === 'string' && saved.checkedIds[sci]) {
+          state.checkedMap[saved.checkedIds[sci]] = true;
+        }
+      }
+    }
+    if (saved.itemNotes && typeof saved.itemNotes === 'object' && !Array.isArray(saved.itemNotes)) {
+      state.itemNotes = {};
+      for (var snk in saved.itemNotes) {
+        if (Object.prototype.hasOwnProperty.call(saved.itemNotes, snk) && typeof saved.itemNotes[snk] === 'string' && saved.itemNotes[snk]) {
+          state.itemNotes[snk] = saved.itemNotes[snk];
+        }
+      }
+    }
+    if (typeof saved.searchQuery === 'string') {
+      state.searchQuery = saved.searchQuery;
+    }
+    if (saved.statusFilter === 'ALL' || saved.statusFilter === 'TODO' || saved.statusFilter === 'DONE') {
+      state.statusFilter = saved.statusFilter;
+    }
+    if (saved.collapsedPhases && typeof saved.collapsedPhases === 'object' && !Array.isArray(saved.collapsedPhases)) {
+      state.collapsedPhases = {};
+      for (var scp in saved.collapsedPhases) {
+        if (Object.prototype.hasOwnProperty.call(saved.collapsedPhases, scp) && saved.collapsedPhases[scp] === true) {
+          state.collapsedPhases[scp] = true;
+        }
+      }
     }
   }
 
@@ -773,6 +884,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
 
   function updateFilterValues(nextRaw) {
     state.filterValues = normalizeFilterValues(nextRaw, PAYLOAD.filterSchema || []);
+    saveState();
     renderConfig();
     renderChecklist();
   }
@@ -788,12 +900,25 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
 
     if (action === 'toggle-theme') {
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      saveState();
       renderThemeButton();
       return;
     }
 
     if (action === 'reset-config') {
       state.filterValues = normalizeFilterValues(PAYLOAD.defaultFilterValues || {}, PAYLOAD.filterSchema || []);
+      state.checkedMap = {};
+      state.itemNotes = {};
+      state.searchQuery = '';
+      state.statusFilter = 'ALL';
+      state.collapsedPhases = {};
+      state.editingNoteId = null;
+      state.noteDraft = '';
+      var searchInputEl = document.getElementById('input-search-checklist');
+      if (searchInputEl) {
+        searchInputEl.value = '';
+      }
+      saveState();
       renderConfig();
       renderChecklist();
       return;
@@ -868,12 +993,14 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
 
     if (action === 'status-filter') {
       state.statusFilter = target.getAttribute('data-status') || 'ALL';
+      saveState();
       renderChecklist();
       return;
     }
 
     if (action === 'toggle-phase' && phaseId) {
       state.collapsedPhases[phaseId] = !state.collapsedPhases[phaseId];
+      saveState();
       renderChecklist();
       return;
     }
@@ -884,6 +1011,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       } else {
         state.checkedMap[itemId] = true;
       }
+      saveState();
       renderChecklist();
       return;
     }
@@ -905,6 +1033,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       }
       state.editingNoteId = null;
       state.noteDraft = '';
+      saveState();
       renderChecklist();
       return;
     }
@@ -921,6 +1050,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     if (!t) return;
     if (t.id === 'input-search-checklist') {
       state.searchQuery = t.value || '';
+      saveState();
       renderChecklist();
     } else if (t.id === 'export-note-input') {
       state.noteDraft = t.value || '';
@@ -941,6 +1071,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       }
       state.editingNoteId = null;
       state.noteDraft = '';
+      saveState();
       renderChecklist();
     } else if (e.key === 'Escape') {
       state.editingNoteId = null;
@@ -952,6 +1083,10 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
   var resetBtn = document.getElementById('btn-reset-configurator');
   if (resetBtn) {
     resetBtn.innerHTML = ICONS.rotate;
+  }
+  var initialSearchInput = document.getElementById('input-search-checklist');
+  if (initialSearchInput && state.searchQuery) {
+    initialSearchInput.value = state.searchQuery;
   }
   renderThemeButton();
   renderConfig();
