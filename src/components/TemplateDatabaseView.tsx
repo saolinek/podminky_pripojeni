@@ -20,6 +20,7 @@ import {
   type FilterParamDefinition,
   type FilterValues,
   getItemFilterValues,
+  hasNonEmptyDependentItemFilter,
   type PhaseGroup,
   type PhaseId,
   splitFilterValuesForDefaultContact,
@@ -199,9 +200,13 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
           const selected = (filterTagMap[param.id] ?? []).filter((id) => validIds.has(id));
           if (selected.length === 0) continue;
 
-          const itemAllowed = itemFv[param.id] ?? [];
+          const itemAllowed = (itemFv[param.id] ?? []).filter((id) => validIds.has(id));
           if (param.emptyItemBehavior === 'none') {
-            if (!itemAllowed.some((v) => selected.includes(v))) {
+            if (itemAllowed.length === 0) {
+              if (!hasNonEmptyDependentItemFilter(param.id, itemFv, filterSchema)) {
+                return false;
+              }
+            } else if (!itemAllowed.some((v) => selected.includes(v))) {
               return false;
             }
           } else if (
@@ -299,7 +304,19 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
             )
           : modalItem.order;
 
-      const fv = modalItem.filterValues ?? getItemFilterValues(modalItem);
+      const rawFv = modalItem.filterValues ?? getItemFilterValues(modalItem);
+      const schemaById = new Map(
+        filterSchema.map((p) => [p.id, new Set(p.options.map((o) => o.id))])
+      );
+      const fv: FilterValues = {};
+      for (const [paramId, optIds] of Object.entries(rawFv)) {
+        if (!Array.isArray(optIds)) continue;
+        const validSet = schemaById.get(paramId);
+        const cleaned = validSet ? optIds.filter((id) => validSet.has(id)) : optIds;
+        if (cleaned.length > 0) {
+          fv[paramId] = cleaned;
+        }
+      }
       const split = splitFilterValuesForDefaultContact(fv);
 
       await onSaveItem(
@@ -470,13 +487,20 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     if (!modalItem) return null;
     const itemFv = modalItem.filterValues ?? getItemFilterValues(modalItem);
     const activeSet = new Set(itemFv[param.id] ?? []);
+    const impliedNonEmpty =
+      param.emptyItemBehavior === 'none' &&
+      hasNonEmptyDependentItemFilter(param.id, itemFv, filterSchema);
 
     return (
       <div key={param.id} className="field-group">
         <div className="field-label-row">
           <span className="field-label">{param.label}</span>
           <span className="field-hint">
-            {param.emptyItemBehavior === 'none' ? 'prázdné = bez výběru' : 'prázdné = vše'}
+            {param.emptyItemBehavior === 'none'
+              ? impliedNonEmpty
+                ? 'prázdné = jakákoliv hodnota (dle podřízeného filtru)'
+                : 'prázdné = bez výběru'
+              : 'prázdné = vše'}
           </span>
         </div>
         <div className="tag-picker">

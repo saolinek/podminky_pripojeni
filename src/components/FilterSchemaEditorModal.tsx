@@ -20,6 +20,7 @@ import {
   type FilterVisibilityCondition,
   hasFullLegacyVyrobnaOptions,
   hasVisibilityCycle,
+  normalizeVyrobnaCompositeSelection,
 } from '../types';
 
 interface FilterSchemaEditorModalProps {
@@ -176,11 +177,33 @@ export const FilterSchemaEditorModal: React.FC<FilterSchemaEditorModalProps> = (
         return { ...param, defaultValue: [optId] };
       }
       const exists = param.defaultValue.includes(optId);
+      let nextDefault = exists
+        ? param.defaultValue.filter((id) => id !== optId)
+        : [...param.defaultValue, optId];
+
+      if (hasFullLegacyVyrobnaOptions(param)) {
+        const set = new Set(nextDefault);
+        if (!exists && (optId === 'FVE_ZUE_SPOLECNY' || optId === 'FVE_ZUE_SAMOSTATNE')) {
+          set.add('FVE');
+          set.add('ZUE');
+          set.delete(optId === 'FVE_ZUE_SPOLECNY' ? 'FVE_ZUE_SAMOSTATNE' : 'FVE_ZUE_SPOLECNY');
+        } else if (
+          !exists &&
+          (optId === 'KGJ_SYNCHRONNI' ||
+            optId === 'KGJ_KOMBINACE' ||
+            optId === 'KGJ_NESYNCHRONNI')
+        ) {
+          set.delete('KGJ_SYNCHRONNI');
+          set.delete('KGJ_KOMBINACE');
+          set.delete('KGJ_NESYNCHRONNI');
+          set.add(optId);
+        }
+        nextDefault = normalizeVyrobnaCompositeSelection(set);
+      }
+
       return {
         ...param,
-        defaultValue: exists
-          ? param.defaultValue.filter((id) => id !== optId)
-          : [...param.defaultValue, optId],
+        defaultValue: nextDefault,
       };
     });
   };

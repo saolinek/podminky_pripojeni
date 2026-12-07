@@ -674,6 +674,62 @@ export function mergeItemWithCustomFilterOverrides(
   return { ...item, filterValues: merged };
 }
 
+export function getEffectiveVyrobnaMatchIds(selected: readonly string[]): string[] {
+  const seed = new Set<string>(selected);
+  const hasFve = seed.has('FVE');
+  const hasZue = seed.has('ZUE');
+  const hasFveZueSub = seed.has('FVE_ZUE_SPOLECNY') || seed.has('FVE_ZUE_SAMOSTATNE');
+  if (!hasFve && !hasZue && hasFveZueSub) {
+    seed.add('FVE');
+    seed.add('ZUE');
+  }
+  const normalized = normalizeVyrobnaCompositeSelection(seed);
+  if (
+    normalized.includes('FVE_ZUE_SPOLECNY') ||
+    normalized.includes('FVE_ZUE_SAMOSTATNE')
+  ) {
+    return normalized.filter((id) => id !== 'FVE' && id !== 'ZUE');
+  }
+  return normalized;
+}
+
+function dependsOnParam(
+  candidate: FilterParamDefinition,
+  targetParamId: string,
+  byId: Map<string, FilterParamDefinition>,
+  visited: Set<string> = new Set()
+): boolean {
+  if (!candidate.showWhen) return false;
+  const parentId = candidate.showWhen.paramId;
+  if (!parentId || parentId === candidate.id || visited.has(candidate.id)) return false;
+  if (parentId === targetParamId) return true;
+  const parent = byId.get(parentId);
+  if (!parent) return false;
+  const nextVisited = new Set(visited);
+  nextVisited.add(candidate.id);
+  return dependsOnParam(parent, targetParamId, byId, nextVisited);
+}
+
+export function hasNonEmptyDependentItemFilter(
+  paramId: string,
+  itemFilterValues: FilterValues,
+  schema: FilterParamDefinition[]
+): boolean {
+  const byId = new Map(schema.map((p) => [p.id, p]));
+  for (const candidate of schema) {
+    if (candidate.id === paramId) continue;
+    if (!dependsOnParam(candidate, paramId, byId)) continue;
+    const validChildIds = new Set(candidate.options.map((o) => o.id));
+    const childAllowed = (itemFilterValues[candidate.id] ?? []).filter((id) =>
+      validChildIds.has(id)
+    );
+    if (childAllowed.length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function matchesFilterConfig(
   item: ChecklistItemTemplate,
   values: FilterValues,
@@ -682,13 +738,28 @@ export function matchesFilterConfig(
   const itemFilterValues = getItemFilterValues(item);
 
   for (const param of schema) {
+    const validIds = new Set(param.options.map((o) => o.id));
     const visible = isParamVisible(param, values, schema);
-    const selected = visible ? (values[param.id] ?? []) : [];
-    const itemAllowed = itemFilterValues[param.id] ?? [];
+    const rawSelected = visible
+      ? (values[param.id] ?? []).filter((id) => validIds.has(id))
+      : [];
+    const selected = hasFullLegacyVyrobnaOptions(param)
+      ? getEffectiveVyrobnaMatchIds(rawSelected).filter((id) => validIds.has(id))
+      : rawSelected;
+    const itemAllowed = (itemFilterValues[param.id] ?? []).filter((id) => validIds.has(id));
 
     if (param.emptyItemBehavior === 'none') {
       if (itemAllowed.length === 0) {
-        if (selected.length > 0) return false;
+        const impliedNonEmpty = hasNonEmptyDependentItemFilter(
+          param.id,
+          itemFilterValues,
+          schema
+        );
+        if (impliedNonEmpty) {
+          if (selected.length === 0) return false;
+        } else if (selected.length > 0) {
+          return false;
+        }
       } else if (!itemAllowed.some((v) => selected.includes(v))) {
         return false;
       }
@@ -720,11 +791,17 @@ export function matchesPlantConfig(
   if (item.svrFilter.length > 0 && !item.svrFilter.includes(config.svr ? 'ANO' : 'NE')) {
     return false;
   }
+  const effectiveVyrobna = getEffectiveVyrobnaMatchIds(config.vyrobnaTypes);
   if (item.vyrobnaTypes.length === 0) {
-    if (config.vyrobnaTypes.length > 0) {
+    const hasDependentPowerFilter = item.piRanges.length > 0 || item.rvRanges.length > 0;
+    if (hasDependentPowerFilter) {
+      if (effectiveVyrobna.length === 0) {
+        return false;
+      }
+    } else if (effectiveVyrobna.length > 0) {
       return false;
     }
-  } else if (!item.vyrobnaTypes.some((t) => config.vyrobnaTypes.includes(t))) {
+  } else if (!item.vyrobnaTypes.some((t) => effectiveVyrobna.includes(t))) {
     return false;
   }
   if (item.piRanges.length > 0) {

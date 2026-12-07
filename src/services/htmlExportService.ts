@@ -354,17 +354,85 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     return false;
   }
 
+  function getEffectiveVyrobnaMatchIds(selected) {
+    var seed = selected.slice();
+    var hasFve = seed.indexOf('FVE') !== -1;
+    var hasZue = seed.indexOf('ZUE') !== -1;
+    var hasFveZueSub =
+      seed.indexOf('FVE_ZUE_SPOLECNY') !== -1 || seed.indexOf('FVE_ZUE_SAMOSTATNE') !== -1;
+    if (!hasFve && !hasZue && hasFveZueSub) {
+      seed.push('FVE', 'ZUE');
+    }
+    var normalized = normalizeVyrobnaCompositeSelection(seed);
+    if (
+      normalized.indexOf('FVE_ZUE_SPOLECNY') !== -1 ||
+      normalized.indexOf('FVE_ZUE_SAMOSTATNE') !== -1
+    ) {
+      return normalized.filter(function (id) {
+        return id !== 'FVE' && id !== 'ZUE';
+      });
+    }
+    return normalized;
+  }
+
+  function dependsOnParam(candidate, targetParamId, schema, visited) {
+    if (!candidate || !candidate.showWhen) return false;
+    var parentId = candidate.showWhen.paramId;
+    var vis = visited || {};
+    if (!parentId || parentId === candidate.id || vis[candidate.id]) return false;
+    if (parentId === targetParamId) return true;
+    var parent = findParam(schema, parentId);
+    if (!parent) return false;
+    var nextVis = {};
+    for (var k in vis) {
+      if (Object.prototype.hasOwnProperty.call(vis, k)) nextVis[k] = true;
+    }
+    nextVis[candidate.id] = true;
+    return dependsOnParam(parent, targetParamId, schema, nextVis);
+  }
+
+  function hasNonEmptyDependentItemFilter(paramId, itemFv, schema) {
+    for (var i = 0; i < schema.length; i++) {
+      var candidate = schema[i];
+      if (candidate.id === paramId) continue;
+      if (!dependsOnParam(candidate, paramId, schema)) continue;
+      var validChildMap = {};
+      for (var o = 0; o < candidate.options.length; o++) {
+        validChildMap[candidate.options[o].id] = true;
+      }
+      var rawChild = itemFv[candidate.id] || [];
+      for (var c = 0; c < rawChild.length; c++) {
+        if (validChildMap[rawChild[c]]) return true;
+      }
+    }
+    return false;
+  }
+
   function matchesFilterConfig(item, values, schema) {
     var itemFv = item.filterValues || {};
     for (var i = 0; i < schema.length; i++) {
       var param = schema[i];
+      var validMap = {};
+      for (var o = 0; o < param.options.length; o++) {
+        validMap[param.options[o].id] = true;
+      }
       var visible = isParamVisible(param, values, schema);
-      var selected = visible ? (values[param.id] || []) : [];
-      var itemAllowed = itemFv[param.id] || [];
+      var rawSelected = visible
+        ? (values[param.id] || []).filter(function (id) { return !!validMap[id]; })
+        : [];
+      var selected = hasFullLegacyVyrobnaOptions(param)
+        ? getEffectiveVyrobnaMatchIds(rawSelected).filter(function (id) { return !!validMap[id]; })
+        : rawSelected;
+      var itemAllowed = (itemFv[param.id] || []).filter(function (id) { return !!validMap[id]; });
 
       if (param.emptyItemBehavior === 'none') {
         if (itemAllowed.length === 0) {
-          if (selected.length > 0) return false;
+          var impliedNonEmpty = hasNonEmptyDependentItemFilter(param.id, itemFv, schema);
+          if (impliedNonEmpty) {
+            if (selected.length === 0) return false;
+          } else if (selected.length > 0) {
+            return false;
+          }
         } else if (!someMatch(itemAllowed, selected)) {
           return false;
         }
