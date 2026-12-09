@@ -19,6 +19,7 @@ import {
   type ChecklistItemTemplate,
   type FilterParamDefinition,
   type FilterValues,
+  formatConditionTitle,
   getItemFilterValues,
   hasNonEmptyDependentItemFilter,
   type PhaseGroup,
@@ -192,7 +193,13 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     return items
       .filter((item) => {
         if (phaseFilter !== 'ALL' && item.phase !== phaseFilter) return false;
-        if (q && !item.title.toLowerCase().includes(q)) return false;
+        if (q) {
+          const fullTitle = formatConditionTitle(
+            item.title,
+            item.variant ? [item.variant] : []
+          ).toLowerCase();
+          if (!fullTitle.includes(q)) return false;
+        }
 
         const itemFv = getItemFilterValues(item);
         for (const param of filterSchema) {
@@ -260,6 +267,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     setModalItem({
       id: `vlastni-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       title: '',
+      variant: '',
       description: '',
       phase: targetPhase,
       order: nextOrder,
@@ -323,6 +331,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         {
           ...modalItem,
           title: modalItem.title.trim(),
+          variant: (modalItem.variant || '').trim(),
           order: nextOrder,
           customerTypes: split.customerTypes,
           voltages: split.voltages,
@@ -792,7 +801,12 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
                             <GripVertical size={15} />
                           </span>
 
-                          <h3 className="db-item-title">{item.title}</h3>
+                          <h3 className="db-item-title">
+                            {item.title}
+                            {item.variant?.trim() && (
+                              <span className="db-item-variant"> ({item.variant.trim()})</span>
+                            )}
+                          </h3>
 
                           <div className="row-actions">
                             <button
@@ -810,7 +824,11 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
                               type="button"
                               className="icon-btn sm danger"
                               onClick={() => {
-                                if (window.confirm(`Smazat „${item.title}“?`)) {
+                                const displayName = formatConditionTitle(
+                                  item.title,
+                                  item.variant ? [item.variant] : []
+                                );
+                                if (window.confirm(`Smazat „${displayName}“?`)) {
                                   onDeleteItem(item.id);
                                 }
                               }}
@@ -917,6 +935,26 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
                   onChange={(e) => setModalItem({ ...modalItem, title: e.target.value })}
                   placeholder="Název podmínky"
                   autoFocus
+                />
+              </div>
+
+              <div className="field-group">
+                <div className="field-label-row">
+                  <label className="field-label" htmlFor="edit-item-variant">
+                    Upřesnění / varianta
+                  </label>
+                  <span className="field-hint">
+                    volitelné · při sloučení se spojí např. (HDS + US)
+                  </span>
+                </div>
+                <input
+                  id="edit-item-variant"
+                  type="text"
+                  maxLength={120}
+                  className="text-input"
+                  value={modalItem.variant || ''}
+                  onChange={(e) => setModalItem({ ...modalItem, variant: e.target.value })}
+                  placeholder="Např. HDS, US…"
                 />
               </div>
 

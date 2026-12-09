@@ -67,6 +67,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       .map((item) => ({
         id: item.id,
         title: item.title,
+        variant: (item.variant || '').trim(),
         phase: item.phase,
         order: item.order,
         filterValues: getItemFilterValues(item),
@@ -742,6 +743,97 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     body.innerHTML = html;
   }
 
+  function normalizeConditionTitleKey(title) {
+    return String(title || '').trim().replace(/\\s+/g, ' ').toLowerCase();
+  }
+
+  function formatConditionTitle(title, variants) {
+    var cleanTitle = String(title || '').trim();
+    var cleanVariants = [];
+    for (var i = 0; i < variants.length; i++) {
+      var v = String(variants[i] || '').trim();
+      if (v) cleanVariants.push(v);
+    }
+    if (cleanVariants.length === 0) return cleanTitle;
+    return cleanTitle + ' (' + cleanVariants.join(' + ') + ')';
+  }
+
+  function mergeDuplicateChecklistItems(items) {
+    var merged = [];
+    var byGroupAndTitle = {};
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var titleKey = normalizeConditionTitleKey(item.title);
+      var mapKey = item.phase + '::' + titleKey;
+      var itemVariant = String(item.variant || '').trim();
+      var existing = titleKey ? byGroupAndTitle[mapKey] : null;
+      if (!existing) {
+        var variants = itemVariant ? [itemVariant] : [];
+        var entry = {
+          key: item.id,
+          sourceIds: [item.id],
+          phase: item.phase,
+          order: item.order,
+          title: String(item.title || '').trim(),
+          variants: variants,
+          displayTitle: formatConditionTitle(item.title, variants)
+        };
+        merged.push(entry);
+        if (titleKey) {
+          byGroupAndTitle[mapKey] = entry;
+        }
+      } else {
+        existing.sourceIds.push(item.id);
+        if (itemVariant) {
+          var vKey = itemVariant.replace(/\\s+/g, ' ').toLowerCase();
+          var already = false;
+          for (var j = 0; j < existing.variants.length; j++) {
+            if (existing.variants[j].replace(/\\s+/g, ' ').toLowerCase() === vKey) {
+              already = true;
+              break;
+            }
+          }
+          if (!already) {
+            existing.variants.push(itemVariant);
+            existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
+          }
+        }
+      }
+    }
+    return merged;
+  }
+
+  function isMergedChecked(sourceIds) {
+    if (!sourceIds || sourceIds.length === 0) return false;
+    for (var i = 0; i < sourceIds.length; i++) {
+      if (!state.checkedMap[sourceIds[i]]) return false;
+    }
+    return true;
+  }
+
+  function getMergedNote(sourceIds) {
+    var seen = {};
+    var notes = [];
+    for (var i = 0; i < sourceIds.length; i++) {
+      var n = String(state.itemNotes[sourceIds[i]] || '').trim();
+      if (n && !seen[n]) {
+        seen[n] = true;
+        notes.push(n);
+      }
+    }
+    return notes.join(' · ');
+  }
+
+  function parseSourceIds(raw) {
+    if (!raw) return [];
+    var parts = String(raw).split(',');
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i]) out.push(parts[i]);
+    }
+    return out;
+  }
+
   function renderChecklist() {
     var schema = PAYLOAD.filterSchema || [];
     var groups = PAYLOAD.groups || [];
@@ -750,17 +842,18 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       groupSet[groups[g].id] = true;
     }
 
-    var matching = [];
+    var rawMatching = [];
     for (var i = 0; i < PAYLOAD.items.length; i++) {
       var item = PAYLOAD.items[i];
       if (groupSet[item.phase] && matchesFilterConfig(item, state.filterValues, schema)) {
-        matching.push(item);
+        rawMatching.push(item);
       }
     }
+    var matching = mergeDuplicateChecklistItems(rawMatching);
 
     var completedCount = 0;
     for (var m = 0; m < matching.length; m++) {
-      if (state.checkedMap[matching[m].id]) completedCount++;
+      if (isMergedChecked(matching[m].sourceIds)) completedCount++;
     }
     var totalCount = matching.length;
     var pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
@@ -786,12 +879,12 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     var filtered = [];
     for (var f = 0; f < matching.length; f++) {
       var fi = matching[f];
-      var isDone = !!state.checkedMap[fi.id];
+      var isDone = isMergedChecked(fi.sourceIds);
       if (state.statusFilter === 'TODO' && isDone) continue;
       if (state.statusFilter === 'DONE' && !isDone) continue;
       if (q) {
-        var noteTxt = (state.itemNotes[fi.id] || '').toLowerCase();
-        if (fi.title.toLowerCase().indexOf(q) === -1 && noteTxt.indexOf(q) === -1) continue;
+        var noteTxt = getMergedNote(fi.sourceIds).toLowerCase();
+        if (fi.displayTitle.toLowerCase().indexOf(q) === -1 && noteTxt.indexOf(q) === -1) continue;
       }
       filtered.push(fi);
     }
@@ -818,7 +911,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       for (var pm = 0; pm < matching.length; pm++) {
         if (matching[pm].phase === grp.id) {
           allPhaseMatching.push(matching[pm]);
-          if (state.checkedMap[matching[pm].id]) doneInPhase++;
+          if (isMergedChecked(matching[pm].sourceIds)) doneInPhase++;
         }
       }
       var phaseAllDone = allPhaseMatching.length > 0 && doneInPhase === allPhaseMatching.length;
@@ -839,27 +932,31 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
         html += '<div class="items-list">';
         for (var ii = 0; ii < phaseItems.length; ii++) {
           var it = phaseItems[ii];
-          var checked = !!state.checkedMap[it.id];
-          var savedNote = state.itemNotes[it.id] || '';
-          var isEditingNote = state.editingNoteId === it.id;
+          var idsAttr = esc(it.sourceIds.join(','));
+          var checked = isMergedChecked(it.sourceIds);
+          var savedNote = getMergedNote(it.sourceIds);
+          var isEditingNote = state.editingNoteId === it.key;
+          var variantHtml = it.variants.length > 0
+            ? '<span class="item-variant"> (' + esc(it.variants.join(' + ')) + ')</span>'
+            : '';
 
           html += '<div class="checklist-row ' + (checked ? 'is-checked' : '') + '">';
-          html += '<button type="button" role="checkbox" aria-checked="' + checked + '" aria-label="' + esc(it.title) + '" class="custom-checkbox ' + (checked ? 'checked' : '') + '" data-action="toggle-check" data-item-id="' + esc(it.id) + '">' + (checked ? ICONS.check : '') + '</button>';
+          html += '<button type="button" role="checkbox" aria-checked="' + checked + '" aria-label="' + esc(it.displayTitle) + '" class="custom-checkbox ' + (checked ? 'checked' : '') + '" data-action="toggle-check" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '">' + (checked ? ICONS.check : '') + '</button>';
           html += '<div class="item-content">';
           html += '<div class="item-top-line">';
-          html += '<span class="item-title" data-action="toggle-check" data-item-id="' + esc(it.id) + '">' + esc(it.title) + '</span>';
+          html += '<span class="item-title" data-action="toggle-check" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '">' + esc(it.title) + variantHtml + '</span>';
           html += '<div class="item-actions no-print">';
-          html += '<button type="button" class="icon-btn sm" data-action="start-note" data-item-id="' + esc(it.id) + '" title="' + (savedNote ? 'Upravit poznámku' : 'Poznámka') + '">' + ICONS.note + '</button>';
+          html += '<button type="button" class="icon-btn sm" data-action="start-note" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '" title="' + (savedNote ? 'Upravit poznámku' : 'Poznámka') + '">' + ICONS.note + '</button>';
           html += '</div></div>';
 
           if (isEditingNote) {
             html += '<div class="item-note-box no-print">';
-            html += '<input type="text" id="export-note-input" value="' + esc(state.noteDraft) + '" placeholder="Poznámka…" data-item-id="' + esc(it.id) + '" />';
-            html += '<button type="button" class="btn btn-primary btn-sm" data-action="save-note" data-item-id="' + esc(it.id) + '">Uložit</button>';
+            html += '<input type="text" id="export-note-input" value="' + esc(state.noteDraft) + '" placeholder="Poznámka…" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '" />';
+            html += '<button type="button" class="btn btn-primary btn-sm" data-action="save-note" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '">Uložit</button>';
             html += '<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-note">Zrušit</button>';
             html += '</div>';
           } else if (savedNote) {
-            html += '<div class="item-note-saved" data-action="start-note" data-item-id="' + esc(it.id) + '" title="Kliknutím upravíte poznámku">' + esc(savedNote) + '</div>';
+            html += '<div class="item-note-saved" data-action="start-note" data-item-id="' + esc(it.key) + '" data-item-ids="' + idsAttr + '" title="Kliknutím upravíte poznámku">' + esc(savedNote) + '</div>';
           }
 
           html += '</div></div>';
@@ -896,6 +993,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     var paramId = target.getAttribute('data-param-id');
     var optId = target.getAttribute('data-opt-id');
     var itemId = target.getAttribute('data-item-id');
+    var itemIdsAttr = target.getAttribute('data-item-ids');
     var phaseId = target.getAttribute('data-phase-id');
 
     if (action === 'toggle-theme') {
@@ -1006,10 +1104,15 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     }
 
     if (action === 'toggle-check' && itemId) {
-      if (state.checkedMap[itemId]) {
-        delete state.checkedMap[itemId];
-      } else {
-        state.checkedMap[itemId] = true;
+      var toggleIds = parseSourceIds(itemIdsAttr);
+      if (toggleIds.length === 0) toggleIds = [itemId];
+      var allChecked = isMergedChecked(toggleIds);
+      for (var ti = 0; ti < toggleIds.length; ti++) {
+        if (allChecked) {
+          delete state.checkedMap[toggleIds[ti]];
+        } else {
+          state.checkedMap[toggleIds[ti]] = true;
+        }
       }
       saveState();
       renderChecklist();
@@ -1017,19 +1120,25 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     }
 
     if (action === 'start-note' && itemId) {
+      var noteIds = parseSourceIds(itemIdsAttr);
+      if (noteIds.length === 0) noteIds = [itemId];
       state.editingNoteId = itemId;
-      state.noteDraft = state.itemNotes[itemId] || '';
+      state.noteDraft = getMergedNote(noteIds);
       renderChecklist();
       return;
     }
 
     if (action === 'save-note' && itemId) {
       var inp = document.getElementById('export-note-input');
+      var saveIds = parseSourceIds((inp && inp.getAttribute('data-item-ids')) || itemIdsAttr);
+      if (saveIds.length === 0) saveIds = [itemId];
       var trimmed = (inp ? inp.value : state.noteDraft).trim();
-      if (trimmed) {
-        state.itemNotes[itemId] = trimmed;
-      } else {
-        delete state.itemNotes[itemId];
+      for (var si = 0; si < saveIds.length; si++) {
+        if (trimmed) {
+          state.itemNotes[saveIds[si]] = trimmed;
+        } else {
+          delete state.itemNotes[saveIds[si]];
+        }
       }
       state.editingNoteId = null;
       state.noteDraft = '';
@@ -1061,13 +1170,17 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     var t = e.target;
     if (!t || t.id !== 'export-note-input') return;
     var itemId = t.getAttribute('data-item-id');
-    if (e.key === 'Enter' && itemId) {
+    var keySaveIds = parseSourceIds(t.getAttribute('data-item-ids'));
+    if (keySaveIds.length === 0 && itemId) keySaveIds = [itemId];
+    if (e.key === 'Enter' && keySaveIds.length > 0) {
       e.preventDefault();
       var trimmed = (t.value || '').trim();
-      if (trimmed) {
-        state.itemNotes[itemId] = trimmed;
-      } else {
-        delete state.itemNotes[itemId];
+      for (var ki = 0; ki < keySaveIds.length; ki++) {
+        if (trimmed) {
+          state.itemNotes[keySaveIds[ki]] = trimmed;
+        } else {
+          delete state.itemNotes[keySaveIds[ki]];
+        }
       }
       state.editingNoteId = null;
       state.noteDraft = '';

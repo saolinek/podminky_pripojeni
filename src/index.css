@@ -1174,7 +1174,6 @@ h3 {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  overflow: hidden;
 }
 
 .phase-header {
@@ -1310,7 +1309,13 @@ h3 {
   cursor: pointer;
 }
 
-.checklist-row.is-checked .item-title {
+.item-variant {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.checklist-row.is-checked .item-title,
+.checklist-row.is-checked .item-variant {
   color: var(--ink-3);
   text-decoration: line-through;
 }
@@ -1323,8 +1328,58 @@ h3 {
 }
 
 .checklist-row:hover .item-actions,
-.item-actions:focus-within {
+.item-actions:focus-within,
+.item-actions.always-visible {
   opacity: 1;
+}
+
+.merged-edit-wrap {
+  position: relative;
+}
+
+.merged-edit-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 210px;
+  max-width: 300px;
+  padding: 0.3rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.merged-edit-menu-head {
+  padding: 0.25rem 0.5rem 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.15rem;
+}
+
+.merged-edit-menu-item {
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.merged-edit-menu-item:hover {
+  background: var(--subtle);
+  color: var(--accent);
 }
 
 .item-desc {
@@ -1607,6 +1662,11 @@ h3 {
   font-size: 0.9rem;
   font-weight: 500;
   line-height: 1.4;
+}
+
+.db-item-variant {
+  color: var(--ink-2);
+  font-weight: 450;
 }
 
 .db-item-row .row-actions {

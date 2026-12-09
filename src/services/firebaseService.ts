@@ -95,6 +95,7 @@ const CONTACT_ITEM_PREFIX = 'kitem-';
 const GROUPS_META_DOC_ID = 'meta_groups_v1';
 const CUSTOM_GROUP_PREFIX = 'grp:';
 const FILTER_V2_PREFIX = 'f2:';
+const VARIANT_DESC_PREFIX = 'var1:';
 
 const CT_ENC: Record<CustomerType, string> = { LDS: 'L', ODBERATEL: 'O' };
 const CT_DEC: Record<string, CustomerType> = { L: 'LDS', O: 'ODBERATEL' };
@@ -386,6 +387,50 @@ function sanitizeGroups(raw: unknown): PhaseGroup[] | null {
   return out;
 }
 
+function encodeDescriptionWithVariant(
+  description: string,
+  variant: string | undefined,
+  fallbackTitle: string
+): string {
+  const cleanVariant = (variant || '').trim().slice(0, 200);
+  const cleanDesc = description.trim();
+  if (!cleanVariant) {
+    return (cleanDesc || fallbackTitle.trim() || '-').slice(0, 2000);
+  }
+  const encoded = `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: cleanDesc })}`;
+  if (encoded.length <= 2000) {
+    return encoded;
+  }
+  const overhead = `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: '' })}`.length;
+  const maxDescLen = Math.max(0, 2000 - overhead - 16);
+  return `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: cleanDesc.slice(0, maxDescLen) })}`.slice(
+    0,
+    2000
+  );
+}
+
+function decodeDescriptionWithVariant(rawDesc: unknown): {
+  description: string;
+  variant: string;
+} {
+  const str = String(rawDesc || '');
+  if (!str.startsWith(VARIANT_DESC_PREFIX)) {
+    return { description: str, variant: '' };
+  }
+  try {
+    const parsed = JSON.parse(str.slice(VARIANT_DESC_PREFIX.length)) as {
+      v?: unknown;
+      d?: unknown;
+    };
+    return {
+      variant: typeof parsed.v === 'string' ? parsed.v.trim() : '',
+      description: typeof parsed.d === 'string' ? parsed.d : '',
+    };
+  } catch {
+    return { description: str, variant: '' };
+  }
+}
+
 function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistItemTemplate {
   const customerTypes = Array.isArray(raw.customerTypes) ? raw.customerTypes : [];
   const voltages = filterValidVoltages(raw.voltages);
@@ -411,10 +456,17 @@ function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistI
           vyrobnaTypes,
         });
 
+  const decodedDesc = decodeDescriptionWithVariant(raw.description);
+  const cleanVariant =
+    typeof raw.variant === 'string' && raw.variant.trim().length > 0
+      ? raw.variant.trim()
+      : decodedDesc.variant;
+
   return {
     id: String(raw.id || ''),
     title: String(raw.title || ''),
-    description: String(raw.description || ''),
+    variant: cleanVariant,
+    description: decodedDesc.description,
     phase: String(raw.phase || 'FAZE_1_PRIPRAVA'),
     order: Number(raw.order ?? 100),
     reference: String(raw.reference || ''),
@@ -1008,10 +1060,12 @@ export async function connectAndSubscribeFirebase(
         const decoded = decodePhaseFromFirestore(d.phase, d.deadlineBadge);
         const decodedFilters = decodeFiltersFromFirestore(d.reference);
         const decodedVoltages = filterValidVoltages(d.voltages);
+        const decodedDesc = decodeDescriptionWithVariant(d.description);
         items.push({
           id: docSnap.id,
           title: String(d.title || ''),
-          description: String(d.description || ''),
+          variant: decodedDesc.variant,
+          description: decodedDesc.description,
           phase: decoded.phase,
           order: Number(d.order ?? 100),
           reference: decodedFilters.reference,
@@ -1296,7 +1350,7 @@ export async function seedDefaultsToFirestore(): Promise<void> {
     const encoded = encodePhaseForFirestore(item.phase, item.deadlineBadge);
     batch.set(ref, {
       title: item.title,
-      description: item.description,
+      description: encodeDescriptionWithVariant(item.description, item.variant, item.title),
       phase: encoded.phase,
       order: item.order,
       reference: encodeFiltersForFirestore(item),
@@ -1322,10 +1376,12 @@ export async function upsertChecklistItem(
   const nowIso = new Date().toISOString();
   const uid = currentAuth?.currentUser?.uid || item.createdBy || 'local-user';
   const safeTitle = item.title.trim();
+  const safeVariant = (item.variant || '').trim();
   const safeDescription = item.description.trim() || safeTitle;
   const updated: ChecklistItemTemplate = {
     ...item,
     title: safeTitle,
+    variant: safeVariant,
     description: safeDescription,
     createdBy: isNew ? uid : item.createdBy || uid,
     updatedAtIso: nowIso,
@@ -1335,10 +1391,15 @@ export async function upsertChecklistItem(
     const ref = doc(currentDb, 'checklist_items', updated.id);
     const encoded = encodePhaseForFirestore(updated.phase, updated.deadlineBadge);
     const encodedFilters = encodeFiltersForFirestore(updated);
+    const encodedDesc = encodeDescriptionWithVariant(
+      updated.description,
+      updated.variant,
+      updated.title
+    );
     if (isNew) {
       await setDoc(ref, {
         title: updated.title,
-        description: updated.description,
+        description: encodedDesc,
         phase: encoded.phase,
         order: updated.order,
         reference: encodedFilters,
@@ -1356,7 +1417,7 @@ export async function upsertChecklistItem(
     } else {
       await updateDoc(ref, {
         title: updated.title,
-        description: updated.description,
+        description: encodedDesc,
         phase: encoded.phase,
         order: updated.order,
         reference: encodedFilters,
@@ -1619,7 +1680,7 @@ export async function syncLocalItemsAndProjectsToCloud(
     const encoded = encodePhaseForFirestore(item.phase, item.deadlineBadge);
     batch.set(ref, {
       title: item.title,
-      description: item.description,
+      description: encodeDescriptionWithVariant(item.description, item.variant, item.title),
       phase: encoded.phase,
       order: item.order,
       reference: encodeFiltersForFirestore(item),
@@ -1987,6 +2048,7 @@ export async function upsertContactChecklistItem(
   );
   const split = splitFilterValuesForDefaultContact(cleanFilterValues);
   const safeTitle = item.title.trim();
+  const safeVariant = (item.variant || '').trim();
   const safeDescription = item.description.trim() || safeTitle;
 
   if (contactId === DEFAULT_CONTACT_ID) {
@@ -1994,6 +2056,7 @@ export async function upsertContactChecklistItem(
       {
         ...item,
         title: safeTitle,
+        variant: safeVariant,
         description: safeDescription,
         customerTypes: split.customerTypes,
         voltages: split.voltages,
@@ -2030,6 +2093,7 @@ export async function upsertContactChecklistItem(
   const updated: ChecklistItemTemplate = {
     ...item,
     title: safeTitle,
+    variant: safeVariant,
     description: safeDescription,
     customerTypes: split.customerTypes,
     voltages: split.voltages,

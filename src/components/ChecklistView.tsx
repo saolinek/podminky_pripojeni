@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -11,7 +11,10 @@ import {
   type ChecklistItemTemplate,
   type FilterParamDefinition,
   type FilterValues,
+  formatConditionTitle,
   matchesFilterConfig,
+  type MergedChecklistItem,
+  mergeDuplicateChecklistItems,
   type PhaseGroup,
   type PhaseId,
 } from '../types';
@@ -28,8 +31,8 @@ interface ChecklistViewProps {
   statusFilter: ChecklistStatusFilter;
   collapsedPhases: Record<string, boolean>;
   isAdmin: boolean;
-  onToggleCheck: (itemId: string) => void;
-  onSaveItemNote: (itemId: string, note: string) => void;
+  onToggleCheck: (itemIds: string | string[]) => void;
+  onSaveItemNote: (itemIds: string | string[], note: string) => void;
   onSearchQueryChange: (query: string) => void;
   onStatusFilterChange: (status: ChecklistStatusFilter) => void;
   onTogglePhase: (phaseId: PhaseId) => void;
@@ -54,24 +57,61 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   onTogglePhase,
   onEditTemplateItem,
 }) => {
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [openEditMenuKey, setOpenEditMenuKey] = useState<string | null>(null);
+  const editMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openEditMenuKey) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (editMenuRef.current && !editMenuRef.current.contains(e.target as Node)) {
+        setOpenEditMenuKey(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenEditMenuKey(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openEditMenuKey]);
 
   const groupIdSet = useMemo(() => new Set(groups.map((g) => g.id)), [groups]);
 
   const matchingItems = useMemo(() => {
-    return allItems
+    const rawMatching = allItems
       .filter(
         (item) =>
           groupIdSet.has(item.phase) && matchesFilterConfig(item, filterValues, filterSchema)
       )
       .sort((a, b) => a.order - b.order);
+    return mergeDuplicateChecklistItems(rawMatching);
   }, [allItems, filterValues, filterSchema, groupIdSet]);
 
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
 
+  const isItemChecked = (item: MergedChecklistItem): boolean =>
+    item.sourceIds.every((id) => checkedSet.has(id));
+
+  const getMergedNote = (item: MergedChecklistItem): string => {
+    const seen = new Set<string>();
+    const notes: string[] = [];
+    for (const id of item.sourceIds) {
+      const note = (itemNotes[id] || '').trim();
+      if (note && !seen.has(note)) {
+        seen.add(note);
+        notes.push(note);
+      }
+    }
+    return notes.join(' · ');
+  };
+
   const completedCount = useMemo(() => {
-    return matchingItems.filter((i) => checkedSet.has(i.id)).length;
+    return matchingItems.filter((i) => i.sourceIds.every((id) => checkedSet.has(id))).length;
   }, [matchingItems, checkedSet]);
 
   const totalCount = matchingItems.length;
@@ -80,25 +120,27 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return matchingItems.filter((item) => {
-      const isDone = checkedSet.has(item.id);
+      const isDone = item.sourceIds.every((id) => checkedSet.has(id));
       if (statusFilter === 'TODO' && isDone) return false;
       if (statusFilter === 'DONE' && !isDone) return false;
       if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        (itemNotes[item.id] || '').toLowerCase().includes(q)
-      );
+      const mergedNote = item.sourceIds
+        .map((id) => itemNotes[id] || '')
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return item.displayTitle.toLowerCase().includes(q) || mergedNote.includes(q);
     });
   }, [matchingItems, checkedSet, statusFilter, searchQuery, itemNotes]);
 
-  const startEditingNote = (itemId: string) => {
-    setEditingNoteId(itemId);
-    setNoteDraft(itemNotes[itemId] || '');
+  const startEditingNote = (item: MergedChecklistItem) => {
+    setEditingNoteKey(item.key);
+    setNoteDraft(getMergedNote(item));
   };
 
-  const commitNote = (itemId: string) => {
-    onSaveItemNote(itemId, noteDraft.trim());
-    setEditingNoteId(null);
+  const commitNote = (item: MergedChecklistItem) => {
+    onSaveItemNote(item.sourceIds, noteDraft.trim());
+    setEditingNoteKey(null);
   };
 
   return (
@@ -174,7 +216,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             if (phaseItems.length === 0) return null;
 
             const allPhaseMatching = matchingItems.filter((i) => i.phase === phase.id);
-            const doneInPhase = allPhaseMatching.filter((i) => checkedSet.has(i.id)).length;
+            const doneInPhase = allPhaseMatching.filter((i) => isItemChecked(i)).length;
             const phaseAllDone =
               allPhaseMatching.length > 0 && doneInPhase === allPhaseMatching.length;
             const isCollapsed = Boolean(collapsedPhases[phase.id]);
@@ -204,23 +246,24 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                 {!isCollapsed && (
                   <div className="items-list">
                     {phaseItems.map((item) => {
-                      const isChecked = checkedSet.has(item.id);
-                      const savedNote = itemNotes[item.id] || '';
-                      const isEditingThisNote = editingNoteId === item.id;
+                      const isChecked = isItemChecked(item);
+                      const savedNote = getMergedNote(item);
+                      const isEditingThisNote = editingNoteKey === item.key;
+                      const isEditMenuOpen = openEditMenuKey === item.key;
 
                       return (
                         <div
-                          key={item.id}
+                          key={item.key}
                           className={`checklist-row ${isChecked ? 'is-checked' : ''}`}
                         >
                           <button
-                            id={`chk-item-${item.id}`}
+                            id={`chk-item-${item.key}`}
                             type="button"
                             role="checkbox"
                             aria-checked={isChecked}
-                            aria-label={item.title}
+                            aria-label={item.displayTitle}
                             className={`custom-checkbox ${isChecked ? 'checked' : ''}`}
-                            onClick={() => onToggleCheck(item.id)}
+                            onClick={() => onToggleCheck(item.sourceIds)}
                           >
                             {isChecked && <Check size={13} strokeWidth={3} />}
                           </button>
@@ -229,33 +272,86 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                             <div className="item-top-line">
                               <span
                                 className="item-title"
-                                onClick={() => onToggleCheck(item.id)}
+                                onClick={() => onToggleCheck(item.sourceIds)}
                               >
                                 {item.title}
+                                {item.variants.length > 0 && (
+                                  <span className="item-variant">
+                                    {' '}
+                                    ({item.variants.join(' + ')})
+                                  </span>
+                                )}
                               </span>
 
-                              <div className="item-actions no-print">
+                              <div
+                                className={`item-actions no-print ${isEditMenuOpen ? 'always-visible' : ''}`}
+                              >
                                 <button
-                                  id={`note-btn-${item.id}`}
+                                  id={`note-btn-${item.key}`}
                                   type="button"
                                   className="icon-btn sm"
-                                  onClick={() => startEditingNote(item.id)}
+                                  onClick={() => startEditingNote(item)}
                                   title={savedNote ? 'Upravit poznámku' : 'Poznámka'}
                                   aria-label={savedNote ? 'Upravit poznámku' : 'Přidat poznámku'}
                                 >
                                   <MessageSquare size={14} />
                                 </button>
                                 {isAdmin && (
-                                  <button
-                                    id={`edit-db-item-${item.id}`}
-                                    type="button"
-                                    className="icon-btn sm"
-                                    onClick={() => onEditTemplateItem(item)}
-                                    title="Upravit podmínku"
-                                    aria-label="Upravit podmínku"
+                                  <div
+                                    className="merged-edit-wrap"
+                                    ref={isEditMenuOpen ? editMenuRef : undefined}
                                   >
-                                    <Edit3 size={14} />
-                                  </button>
+                                    <button
+                                      id={`edit-db-item-${item.key}`}
+                                      type="button"
+                                      className="icon-btn sm"
+                                      onClick={() => {
+                                        if (item.sourceItems.length === 1) {
+                                          onEditTemplateItem(item.primaryItem);
+                                        } else {
+                                          setOpenEditMenuKey((prev) =>
+                                            prev === item.key ? null : item.key
+                                          );
+                                        }
+                                      }}
+                                      title={
+                                        item.sourceItems.length > 1
+                                          ? 'Upravit sloučenou podmínku'
+                                          : 'Upravit podmínku'
+                                      }
+                                      aria-label="Upravit podmínku"
+                                      aria-expanded={
+                                        item.sourceItems.length > 1 ? isEditMenuOpen : undefined
+                                      }
+                                    >
+                                      <Edit3 size={14} />
+                                    </button>
+                                    {isEditMenuOpen && item.sourceItems.length > 1 && (
+                                      <div className="merged-edit-menu" role="menu">
+                                        <div className="merged-edit-menu-head">
+                                          Sloučené podmínky ({item.sourceItems.length})
+                                        </div>
+                                        {item.sourceItems.map((src, idx) => (
+                                          <button
+                                            key={src.id}
+                                            type="button"
+                                            role="menuitem"
+                                            className="merged-edit-menu-item"
+                                            onClick={() => {
+                                              setOpenEditMenuKey(null);
+                                              onEditTemplateItem(src);
+                                            }}
+                                          >
+                                            <span>
+                                              {src.variant?.trim()
+                                                ? formatConditionTitle(src.title, [src.variant])
+                                                : `${src.title} (#${idx + 1})`}
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -263,28 +359,28 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                             {isEditingThisNote ? (
                               <div className="item-note-box no-print">
                                 <input
-                                  id={`note-input-${item.id}`}
+                                  id={`note-input-${item.key}`}
                                   type="text"
                                   value={noteDraft}
                                   onChange={(e) => setNoteDraft(e.target.value)}
                                   placeholder="Poznámka…"
                                   onKeyDown={(e) => {
-                                    if (e.key === 'Enter') commitNote(item.id);
-                                    if (e.key === 'Escape') setEditingNoteId(null);
+                                    if (e.key === 'Enter') commitNote(item);
+                                    if (e.key === 'Escape') setEditingNoteKey(null);
                                   }}
                                   autoFocus
                                 />
                                 <button
                                   type="button"
                                   className="btn btn-primary btn-sm"
-                                  onClick={() => commitNote(item.id)}
+                                  onClick={() => commitNote(item)}
                                 >
                                   Uložit
                                 </button>
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
-                                  onClick={() => setEditingNoteId(null)}
+                                  onClick={() => setEditingNoteKey(null)}
                                 >
                                   Zrušit
                                 </button>
@@ -293,7 +389,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                               savedNote && (
                                 <div
                                   className="item-note-saved"
-                                  onClick={() => startEditingNote(item.id)}
+                                  onClick={() => startEditingNote(item)}
                                   title="Kliknutím upravíte poznámku"
                                 >
                                   {savedNote}

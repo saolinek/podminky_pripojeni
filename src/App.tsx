@@ -628,11 +628,27 @@ export function App() {
     showToast(`Exportováno: ${filename}`);
   };
 
-  const handleToggleCheck = (itemId: string) => {
+  const handleToggleCheck = (itemId: string | string[]) => {
+    const ids = Array.isArray(itemId) ? itemId : [itemId];
+    if (ids.length === 0) return;
     const cid = activeContact.id;
     setWorkspaceState((prev) => {
       const cur = prev.checkedIdsByContact[cid] ?? [];
-      const next = cur.includes(itemId) ? cur.filter((x) => x !== itemId) : [...cur, itemId];
+      const curSet = new Set(cur);
+      const allChecked = ids.every((id) => curSet.has(id));
+      let next: string[];
+      if (allChecked) {
+        const removeSet = new Set(ids);
+        next = cur.filter((x) => !removeSet.has(x));
+      } else {
+        next = [...cur];
+        for (const id of ids) {
+          if (!curSet.has(id)) {
+            curSet.add(id);
+            next.push(id);
+          }
+        }
+      }
       return {
         ...prev,
         checkedIdsByContact: { ...prev.checkedIdsByContact, [cid]: next },
@@ -640,14 +656,18 @@ export function App() {
     });
   };
 
-  const handleSaveItemNote = (itemId: string, note: string) => {
+  const handleSaveItemNote = (itemId: string | string[], note: string) => {
+    const ids = Array.isArray(itemId) ? itemId : [itemId];
+    if (ids.length === 0) return;
     const cid = activeContact.id;
     setWorkspaceState((prev) => {
       const curNotes = { ...(prev.itemNotesByContact[cid] ?? {}) };
-      if (note) {
-        curNotes[itemId] = note;
-      } else {
-        delete curNotes[itemId];
+      for (const id of ids) {
+        if (note) {
+          curNotes[id] = note;
+        } else {
+          delete curNotes[id];
+        }
       }
       return {
         ...prev,

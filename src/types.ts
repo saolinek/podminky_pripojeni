@@ -102,6 +102,7 @@ export const LEGACY_VYROBNA_OPTION_IDS: readonly VyrobnaType[] = [
 export interface ChecklistItemTemplate {
   id: string;
   title: string;
+  variant?: string;
   description: string;
   phase: PhaseId;
   order: number;
@@ -859,4 +860,76 @@ export function matchesPlantConfig(
     }
   }
   return true;
+}
+
+export interface MergedChecklistItem {
+  key: string;
+  primaryItem: ChecklistItemTemplate;
+  sourceItems: ChecklistItemTemplate[];
+  sourceIds: string[];
+  phase: PhaseId;
+  order: number;
+  title: string;
+  variants: string[];
+  displayTitle: string;
+}
+
+export function normalizeConditionTitleKey(title: string): string {
+  return title.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function formatConditionTitle(title: string, variants: readonly string[]): string {
+  const cleanTitle = title.trim();
+  const cleanVariants = variants.map((v) => v.trim()).filter(Boolean);
+  if (cleanVariants.length === 0) return cleanTitle;
+  return `${cleanTitle} (${cleanVariants.join(' + ')})`;
+}
+
+export function mergeDuplicateChecklistItems(
+  items: readonly ChecklistItemTemplate[]
+): MergedChecklistItem[] {
+  const sorted = [...items].sort((a, b) => a.order - b.order);
+  const merged: MergedChecklistItem[] = [];
+  const byGroupAndTitle = new Map<string, MergedChecklistItem>();
+
+  for (const item of sorted) {
+    const titleKey = normalizeConditionTitleKey(item.title);
+    const mapKey = `${item.phase}::${titleKey}`;
+    const itemVariant = (item.variant || '').trim();
+    const existing = titleKey ? byGroupAndTitle.get(mapKey) : undefined;
+
+    if (!existing) {
+      const variants = itemVariant ? [itemVariant] : [];
+      const entry: MergedChecklistItem = {
+        key: item.id,
+        primaryItem: item,
+        sourceItems: [item],
+        sourceIds: [item.id],
+        phase: item.phase,
+        order: item.order,
+        title: item.title.trim(),
+        variants,
+        displayTitle: formatConditionTitle(item.title, variants),
+      };
+      merged.push(entry);
+      if (titleKey) {
+        byGroupAndTitle.set(mapKey, entry);
+      }
+    } else {
+      existing.sourceItems.push(item);
+      existing.sourceIds.push(item.id);
+      if (itemVariant) {
+        const variantKey = itemVariant.replace(/\s+/g, ' ').toLowerCase();
+        const alreadyHas = existing.variants.some(
+          (v) => v.replace(/\s+/g, ' ').toLowerCase() === variantKey
+        );
+        if (!alreadyHas) {
+          existing.variants.push(itemVariant);
+          existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
+        }
+      }
+    }
+  }
+
+  return merged;
 }
