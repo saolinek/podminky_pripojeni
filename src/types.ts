@@ -2,7 +2,7 @@ export type CustomerType = 'LDS' | 'ODBERATEL';
 export type VoltageLevel = 'NN' | 'VN';
 export type PiRange = 'DO_100' | 'NAD_100' | 'NAD_400' | 'NAD_1000';
 export type RvRange = 'DO_1MW' | 'NAD_1MW';
-export type RpRange = 'DO_100' | 'NAD_100' | 'NAD_1000';
+export type RpRange = 'DO_1000' | 'NAD_1000';
 export type YesNo = 'ANO' | 'NE';
 export type VyrobnaType =
   | 'FVE'
@@ -11,7 +11,8 @@ export type VyrobnaType =
   | 'FVE_ZUE_SAMOSTATNE'
   | 'KGJ_SYNCHRONNI'
   | 'KGJ_NESYNCHRONNI'
-  | 'KGJ_KOMBINACE';
+  | 'KGJ_KOMBINACE'
+  | 'SPOTREBIC';
 
 export type BuiltInPhaseId =
   | 'FAZE_1_PRIPRAVA'
@@ -200,10 +201,27 @@ export const RP_RANGES: {
   id: RpRange;
   label: string;
 }[] = [
-  { id: 'DO_100', label: 'do 100 kW' },
-  { id: 'NAD_100', label: 'nad 100 kW' },
+  { id: 'DO_1000', label: 'do 1000 kW' },
   { id: 'NAD_1000', label: 'nad 1000 kW' },
 ];
+
+export function normalizeLegacyRpId(id: string): string {
+  return id === 'DO_100' || id === 'NAD_100' ? 'DO_1000' : id;
+}
+
+export function migrateLegacyRpList(values: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const normalized = normalizeLegacyRpId(raw);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(normalized);
+    }
+  }
+  return out;
+}
 
 export const YES_NO_OPTIONS: {
   id: YesNo;
@@ -216,7 +234,7 @@ export const YES_NO_OPTIONS: {
 export const VYROBNA_TYPES: {
   id: VyrobnaType;
   label: string;
-  group: 'FVE' | 'ZUE' | 'FVE_ZUE' | 'KGJ';
+  group: 'FVE' | 'ZUE' | 'FVE_ZUE' | 'KGJ' | 'SPOTREBIC';
 }[] = [
   { id: 'FVE', label: 'FVE', group: 'FVE' },
   { id: 'ZUE', label: 'ZUE', group: 'ZUE' },
@@ -225,6 +243,7 @@ export const VYROBNA_TYPES: {
   { id: 'KGJ_SYNCHRONNI', label: 'KGJ / bioplyn / diesel · synchronní', group: 'KGJ' },
   { id: 'KGJ_KOMBINACE', label: 'KGJ / bioplyn / diesel · kombinace', group: 'KGJ' },
   { id: 'KGJ_NESYNCHRONNI', label: 'KGJ / bioplyn / diesel · nesynchronní', group: 'KGJ' },
+  { id: 'SPOTREBIC', label: 'Spotřebič', group: 'SPOTREBIC' },
 ];
 
 export const PHASES: {
@@ -295,7 +314,7 @@ export function createDefaultKontakt551FilterSchema(): FilterParamDefinition[] {
       selectionMode: 'single',
       emptyItemBehavior: 'all',
       options: RP_RANGES.map((r) => ({ id: r.id, label: r.label })),
-      defaultValue: ['DO_100'],
+      defaultValue: ['DO_1000'],
     },
     {
       id: 'svr',
@@ -321,7 +340,11 @@ export function createDefaultKontakt551FilterSchema(): FilterParamDefinition[] {
       sectionTitle: 'Výrobna',
       selectionMode: 'single',
       emptyItemBehavior: 'all',
-      showWhen: { paramId: 'vyrobnaTypes', mode: 'any' },
+      showWhen: {
+        paramId: 'vyrobnaTypes',
+        mode: 'includes_any',
+        optionIds: [...LEGACY_VYROBNA_OPTION_IDS],
+      },
       options: PI_RANGES.map((p) => ({ id: p.id, label: p.label })),
       defaultValue: ['DO_100'],
     },
@@ -331,7 +354,11 @@ export function createDefaultKontakt551FilterSchema(): FilterParamDefinition[] {
       sectionTitle: 'Výrobna',
       selectionMode: 'single',
       emptyItemBehavior: 'all',
-      showWhen: { paramId: 'vyrobnaTypes', mode: 'any' },
+      showWhen: {
+        paramId: 'vyrobnaTypes',
+        mode: 'includes_any',
+        optionIds: [...LEGACY_VYROBNA_OPTION_IDS],
+      },
       options: RV_RANGES.map((r) => ({ id: r.id, label: r.label })),
       defaultValue: ['DO_1MW'],
     },
@@ -535,7 +562,10 @@ export function legacyItemToFilterValues(item: {
     values.voltage = [...item.voltages];
   }
   if (item.rpRanges && item.rpRanges.length > 0) {
-    values.rp = [...item.rpRanges];
+    const migratedRp = migrateLegacyRpList(item.rpRanges);
+    if (migratedRp.length > 0) {
+      values.rp = migratedRp;
+    }
   }
   if (item.svrFilter && item.svrFilter.length > 0) {
     values.svr = [...item.svrFilter];
@@ -561,9 +591,9 @@ export function getItemFilterValues(item: ChecklistItemTemplate): FilterValues {
 
 const LEGACY_CT_SET = new Set<string>(['LDS', 'ODBERATEL']);
 const LEGACY_VOLTAGE_SET = new Set<string>(['NN', 'VN']);
-const LEGACY_RP_SET = new Set<string>(['DO_100', 'NAD_100', 'NAD_1000']);
+const LEGACY_RP_SET = new Set<string>(['DO_1000', 'NAD_1000']);
 const LEGACY_SVR_SET = new Set<string>(['ANO', 'NE']);
-const LEGACY_VYROBNA_SET = new Set<string>(LEGACY_VYROBNA_OPTION_IDS);
+const BUILTIN_VYROBNA_SET = new Set<string>([...LEGACY_VYROBNA_OPTION_IDS, 'SPOTREBIC']);
 const LEGACY_PI_SET = new Set<string>(['DO_100', 'NAD_100', 'NAD_400', 'NAD_1000']);
 const LEGACY_RV_SET = new Set<string>(['DO_1MW', 'NAD_1MW']);
 
@@ -607,7 +637,7 @@ export function splitFilterValuesForDefaultContact(filterValues: FilterValues): 
       if (extra.length > 0) customOverrides[paramId] = extra;
     } else if (paramId === 'rp') {
       const extra: string[] = [];
-      for (const id of deduped) {
+      for (const id of migrateLegacyRpList(deduped)) {
         if (LEGACY_RP_SET.has(id)) rpRanges.push(id as RpRange);
         else extra.push(id);
       }
@@ -622,7 +652,7 @@ export function splitFilterValuesForDefaultContact(filterValues: FilterValues): 
     } else if (paramId === 'vyrobnaTypes') {
       const extra: string[] = [];
       for (const id of deduped) {
-        if (LEGACY_VYROBNA_SET.has(id)) vyrobnaTypes.push(id as VyrobnaType);
+        if (BUILTIN_VYROBNA_SET.has(id)) vyrobnaTypes.push(id as VyrobnaType);
         else extra.push(id);
       }
       if (extra.length > 0) customOverrides[paramId] = extra;
@@ -669,7 +699,10 @@ export function mergeItemWithCustomFilterOverrides(
   for (const [paramId, optIds] of Object.entries(override)) {
     if (!Array.isArray(optIds) || optIds.length === 0) continue;
     const prev = merged[paramId] ?? [];
-    merged[paramId] = Array.from(new Set([...prev, ...optIds]));
+    merged[paramId] =
+      paramId === 'rp'
+        ? migrateLegacyRpList([...prev, ...optIds])
+        : Array.from(new Set([...prev, ...optIds]));
   }
   return { ...item, filterValues: merged };
 }
@@ -713,12 +746,18 @@ function dependsOnParam(
 export function hasNonEmptyDependentItemFilter(
   paramId: string,
   itemFilterValues: FilterValues,
-  schema: FilterParamDefinition[]
+  schema: FilterParamDefinition[],
+  selectedParentValues?: readonly string[]
 ): boolean {
   const byId = new Map(schema.map((p) => [p.id, p]));
   for (const candidate of schema) {
     if (candidate.id === paramId) continue;
     if (!dependsOnParam(candidate, paramId, byId)) continue;
+    if (selectedParentValues && candidate.showWhen?.paramId === paramId) {
+      if (!isParamVisible(candidate, { [paramId]: [...selectedParentValues] }, schema)) {
+        continue;
+      }
+    }
     const validChildIds = new Set(candidate.options.map((o) => o.id));
     const childAllowed = (itemFilterValues[candidate.id] ?? []).filter((id) =>
       validChildIds.has(id)
@@ -785,17 +824,22 @@ export function matchesPlantConfig(
   if (item.voltages.length > 0 && !item.voltages.includes(config.voltage)) {
     return false;
   }
-  if (item.rpRanges.length > 0 && !item.rpRanges.includes(config.rp)) {
-    return false;
+  if (item.rpRanges.length > 0) {
+    const normalizedItemRp = migrateLegacyRpList(item.rpRanges);
+    const normalizedConfigRp = normalizeLegacyRpId(config.rp);
+    if (!normalizedItemRp.includes(normalizedConfigRp)) {
+      return false;
+    }
   }
   if (item.svrFilter.length > 0 && !item.svrFilter.includes(config.svr ? 'ANO' : 'NE')) {
     return false;
   }
   const effectiveVyrobna = getEffectiveVyrobnaMatchIds(config.vyrobnaTypes);
+  const hasGeneratorVyrobna = effectiveVyrobna.some((id) => id !== 'SPOTREBIC');
   if (item.vyrobnaTypes.length === 0) {
     const hasDependentPowerFilter = item.piRanges.length > 0 || item.rvRanges.length > 0;
     if (hasDependentPowerFilter) {
-      if (effectiveVyrobna.length === 0) {
+      if (!hasGeneratorVyrobna) {
         return false;
       }
     } else if (effectiveVyrobna.length > 0) {
@@ -805,12 +849,12 @@ export function matchesPlantConfig(
     return false;
   }
   if (item.piRanges.length > 0) {
-    if (!config.pi || !item.piRanges.includes(config.pi)) {
+    if (!hasGeneratorVyrobna || !config.pi || !item.piRanges.includes(config.pi)) {
       return false;
     }
   }
   if (item.rvRanges.length > 0) {
-    if (!config.rv || !item.rvRanges.includes(config.rv)) {
+    if (!hasGeneratorVyrobna || !config.rv || !item.rvRanges.includes(config.rv)) {
       return false;
     }
   }

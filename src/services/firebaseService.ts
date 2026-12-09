@@ -37,7 +37,10 @@ import {
   type FeedbackEntry,
   type FilterParamDefinition,
   type FilterValues,
+  hasFullLegacyVyrobnaOptions,
+  LEGACY_VYROBNA_OPTION_IDS,
   legacyItemToFilterValues,
+  migrateLegacyRpList,
   PHASES,
   type PhaseGroup,
   type PhaseId,
@@ -112,8 +115,13 @@ const PI_DEC: Record<string, PiRange> = {
 const RV_ENC: Record<RvRange, string> = { DO_1MW: '0', NAD_1MW: '1' };
 const RV_DEC: Record<string, RvRange> = { '0': 'DO_1MW', '1': 'NAD_1MW' };
 
-const RP_ENC: Record<RpRange, string> = { DO_100: '0', NAD_100: '1', NAD_1000: 'k' };
-const RP_DEC: Record<string, RpRange> = { '0': 'DO_100', '1': 'NAD_100', k: 'NAD_1000' };
+const RP_ENC: Record<RpRange, string> = { DO_1000: 'd', NAD_1000: 'k' };
+const RP_DEC: Record<string, RpRange> = {
+  '0': 'DO_1000',
+  '1': 'DO_1000',
+  d: 'DO_1000',
+  k: 'NAD_1000',
+};
 
 const YN_ENC: Record<YesNo, string> = { ANO: 'A', NE: 'N' };
 const YN_DEC: Record<string, YesNo> = { A: 'ANO', N: 'NE' };
@@ -126,6 +134,7 @@ const VT_ENC: Record<VyrobnaType, string> = {
   KGJ_SYNCHRONNI: 'Y',
   KGJ_NESYNCHRONNI: 'N',
   KGJ_KOMBINACE: 'K',
+  SPOTREBIC: 'P',
 };
 const VT_DEC: Record<string, VyrobnaType> = {
   F: 'FVE',
@@ -135,6 +144,7 @@ const VT_DEC: Record<string, VyrobnaType> = {
   Y: 'KGJ_SYNCHRONNI',
   N: 'KGJ_NESYNCHRONNI',
   K: 'KGJ_KOMBINACE',
+  P: 'SPOTREBIC',
 };
 
 function encodeFiltersForFirestore(item: ChecklistItemTemplate): string {
@@ -149,7 +159,12 @@ function encodeFiltersForFirestore(item: ChecklistItemTemplate): string {
     parts.push(`rv=${item.rvRanges.map((x) => RV_ENC[x]).join(',')}`);
   }
   if (item.rpRanges.length > 0) {
-    parts.push(`rp=${item.rpRanges.map((x) => RP_ENC[x]).join(',')}`);
+    const normalizedRp = migrateLegacyRpList(item.rpRanges).filter(
+      (x): x is RpRange => x === 'DO_1000' || x === 'NAD_1000'
+    );
+    if (normalizedRp.length > 0) {
+      parts.push(`rp=${normalizedRp.map((x) => RP_ENC[x]).join(',')}`);
+    }
   }
   if (item.svrFilter.length > 0) {
     parts.push(`svr=${item.svrFilter.map((x) => YN_ENC[x]).join(',')}`);
@@ -197,11 +212,15 @@ function decodeFiltersFromFirestore(rawRef: unknown): {
     } else if (key === 'rv') {
       empty.rvRanges = vals.map((v) => RV_DEC[v]).filter((x): x is RvRange => Boolean(x));
     } else if (key === 'rp') {
-      empty.rpRanges = vals.map((v) => RP_DEC[v]).filter((x): x is RpRange => Boolean(x));
+      empty.rpRanges = Array.from(
+        new Set(vals.map((v) => RP_DEC[v]).filter((x): x is RpRange => Boolean(x)))
+      );
     } else if (key === 'svr') {
       empty.svrFilter = vals.map((v) => YN_DEC[v]).filter((x): x is YesNo => Boolean(x));
     } else if (key === 'vt') {
-      empty.vyrobnaTypes = vals.map((v) => VT_DEC[v]).filter((x): x is VyrobnaType => Boolean(x));
+      empty.vyrobnaTypes = Array.from(
+        new Set(vals.map((v) => VT_DEC[v]).filter((x): x is VyrobnaType => Boolean(x)))
+      );
     }
   }
   return empty;
@@ -219,11 +238,81 @@ function sanitizeFilterValuesMap(raw: unknown): FilterValues {
     if (typeof k === 'string' && k.length > 0 && Array.isArray(v)) {
       const cleaned = v.filter((x): x is string => typeof x === 'string' && x.length > 0);
       if (cleaned.length > 0) {
-        result[k] = Array.from(new Set(cleaned));
+        result[k] = k === 'rp' ? migrateLegacyRpList(cleaned) : Array.from(new Set(cleaned));
       }
     }
   }
   return result;
+}
+
+function migrateLegacyFilterSchema(schema: FilterParamDefinition[]): FilterParamDefinition[] {
+  let migratedLegacyRp = false;
+
+  const afterRp = schema.map((param) => {
+    if (param.id !== 'rp') return param;
+    const hasLegacyRpOption = param.options.some((o) => o.id === 'DO_100' || o.id === 'NAD_100');
+    if (!hasLegacyRpOption) return param;
+
+    migratedLegacyRp = true;
+    const alreadyHasDo1000 = param.options.some((o) => o.id === 'DO_1000');
+    let insertedDo1000 = alreadyHasDo1000;
+    const nextOptions: FilterParamDefinition['options'] = [];
+
+    for (const opt of param.options) {
+      if (opt.id === 'DO_100' || opt.id === 'NAD_100') {
+        if (!insertedDo1000) {
+          nextOptions.push({ id: 'DO_1000', label: 'do 1000 kW' });
+          insertedDo1000 = true;
+        }
+      } else {
+        nextOptions.push(opt);
+      }
+    }
+
+    return {
+      ...param,
+      options: nextOptions,
+      defaultValue: migrateLegacyRpList(param.defaultValue),
+    };
+  });
+
+  const vyrobnaParam = afterRp.find(
+    (p) => p.id === 'vyrobnaTypes' && hasFullLegacyVyrobnaOptions(p)
+  );
+  const hasLegacyAnyDependentPower = afterRp.some(
+    (p) =>
+      (p.id === 'pi' || p.id === 'rv') &&
+      p.showWhen?.paramId === 'vyrobnaTypes' &&
+      p.showWhen.mode === 'any'
+  );
+
+  if (!vyrobnaParam || (!hasLegacyAnyDependentPower && !migratedLegacyRp)) {
+    return afterRp;
+  }
+
+  return afterRp.map((param) => {
+    if (param.id === 'vyrobnaTypes' && !param.options.some((o) => o.id === 'SPOTREBIC')) {
+      return {
+        ...param,
+        options: [...param.options, { id: 'SPOTREBIC', label: 'Spotřebič' }],
+      };
+    }
+    if (
+      (param.id === 'pi' || param.id === 'rv') &&
+      param.showWhen?.paramId === 'vyrobnaTypes' &&
+      param.showWhen.mode === 'any'
+    ) {
+      return {
+        ...param,
+        showWhen: {
+          paramId: 'vyrobnaTypes',
+          mode: 'includes_any',
+          optionIds: [...LEGACY_VYROBNA_OPTION_IDS],
+        },
+      };
+    }
+    return param;
+  });
 }
 
 function sanitizeFilterSchema(raw: unknown): FilterParamDefinition[] | null {
@@ -281,7 +370,7 @@ function sanitizeFilterSchema(raw: unknown): FilterParamDefinition[] | null {
     }
     out.push(def);
   }
-  return out;
+  return migrateLegacyFilterSchema(out);
 }
 
 function sanitizeGroups(raw: unknown): PhaseGroup[] | null {
@@ -302,7 +391,11 @@ function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistI
   const voltages = filterValidVoltages(raw.voltages);
   const piRanges = Array.isArray(raw.piRanges) ? raw.piRanges : [];
   const rvRanges = Array.isArray(raw.rvRanges) ? raw.rvRanges : [];
-  const rpRanges = Array.isArray(raw.rpRanges) ? raw.rpRanges : [];
+  const rpRanges = Array.isArray(raw.rpRanges)
+    ? migrateLegacyRpList(raw.rpRanges).filter(
+        (x): x is RpRange => x === 'DO_1000' || x === 'NAD_1000'
+      )
+    : [];
   const svrFilter = Array.isArray(raw.svrFilter) ? raw.svrFilter : [];
   const vyrobnaTypes = Array.isArray(raw.vyrobnaTypes) ? raw.vyrobnaTypes : [];
   const filterValues =
@@ -1126,10 +1219,7 @@ export async function connectAndSubscribeFirebase(
               ? d.pi
               : null,
           rv: d.rv === 'DO_1MW' || d.rv === 'NAD_1MW' ? d.rv : null,
-          rp:
-            d.rp === 'DO_100' || d.rp === 'NAD_100' || d.rp === 'NAD_1000'
-              ? d.rp
-              : 'DO_100',
+          rp: d.rp === 'NAD_1000' ? 'NAD_1000' : 'DO_1000',
           svr: Boolean(d.svr),
           vyrobnaTypes: Array.isArray(d.vyrobnaTypes)
             ? d.vyrobnaTypes

@@ -203,7 +203,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
           const itemAllowed = (itemFv[param.id] ?? []).filter((id) => validIds.has(id));
           if (param.emptyItemBehavior === 'none') {
             if (itemAllowed.length === 0) {
-              if (!hasNonEmptyDependentItemFilter(param.id, itemFv, filterSchema)) {
+              if (!hasNonEmptyDependentItemFilter(param.id, itemFv, filterSchema, selected)) {
                 return false;
               }
             } else if (!itemAllowed.some((v) => selected.includes(v))) {

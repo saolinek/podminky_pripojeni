@@ -1,4 +1,4 @@
-import type { FilterValues } from '../types';
+import { type FilterValues, migrateLegacyRpList } from '../types';
 
 export type ChecklistStatusFilter = 'ALL' | 'TODO' | 'DONE';
 
@@ -35,7 +35,8 @@ function sanitizeFilterValuesByContact(raw: unknown): Record<string, FilterValue
     const fv: FilterValues = {};
     for (const [paramId, optIds] of Object.entries(fvRaw)) {
       if (Array.isArray(optIds)) {
-        fv[paramId] = optIds.filter((v): v is string => typeof v === 'string');
+        const cleaned = optIds.filter((v): v is string => typeof v === 'string');
+        fv[paramId] = paramId === 'rp' ? migrateLegacyRpList(cleaned) : cleaned;
       }
     }
     out[contactId] = fv;
