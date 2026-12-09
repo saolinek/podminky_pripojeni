@@ -4,6 +4,7 @@ import {
   type FilterParamDefinition,
   type FilterValues,
   getItemFilterValues,
+  getItemVariants,
   LEGACY_VYROBNA_OPTION_IDS,
   type PhaseGroup,
 } from '../types';
@@ -68,6 +69,7 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
         id: item.id,
         title: item.title,
         variant: (item.variant || '').trim(),
+        variants: getItemVariants(item),
         phase: item.phase,
         order: item.order,
         filterValues: getItemFilterValues(item),
@@ -758,6 +760,26 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
     return cleanTitle + ' (' + cleanVariants.join(' + ') + ')';
   }
 
+  function getItemVariants(item) {
+    var rawList = Array.isArray(item.variants)
+      ? item.variants
+      : item.variant
+        ? [item.variant]
+        : [];
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < rawList.length; i++) {
+      var clean = String(rawList[i] || '').trim();
+      if (!clean) continue;
+      var k = clean.replace(/\\s+/g, ' ').toLowerCase();
+      if (!seen[k]) {
+        seen[k] = true;
+        out.push(clean);
+      }
+    }
+    return out;
+  }
+
   function mergeDuplicateChecklistItems(items) {
     var merged = [];
     var byGroupAndTitle = {};
@@ -765,10 +787,10 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
       var item = items[i];
       var titleKey = normalizeConditionTitleKey(item.title);
       var mapKey = item.phase + '::' + titleKey;
-      var itemVariant = String(item.variant || '').trim();
+      var itemVariants = getItemVariants(item);
       var existing = titleKey ? byGroupAndTitle[mapKey] : null;
       if (!existing) {
-        var variants = itemVariant ? [itemVariant] : [];
+        var variants = itemVariants.slice();
         var entry = {
           key: item.id,
           sourceIds: [item.id],
@@ -784,7 +806,9 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
         }
       } else {
         existing.sourceIds.push(item.id);
-        if (itemVariant) {
+        var changed = false;
+        for (var vi = 0; vi < itemVariants.length; vi++) {
+          var itemVariant = itemVariants[vi];
           var vKey = itemVariant.replace(/\\s+/g, ' ').toLowerCase();
           var already = false;
           for (var j = 0; j < existing.variants.length; j++) {
@@ -795,8 +819,11 @@ export function generateStandaloneContactHtml(params: ExportContactHtmlParams): 
           }
           if (!already) {
             existing.variants.push(itemVariant);
-            existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
+            changed = true;
           }
+        }
+        if (changed) {
+          existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
         }
       }
     }

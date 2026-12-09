@@ -21,6 +21,7 @@ import {
   type FilterValues,
   formatConditionTitle,
   getItemFilterValues,
+  getItemVariants,
   hasNonEmptyDependentItemFilter,
   type PhaseGroup,
   type PhaseId,
@@ -106,10 +107,12 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     editingInitialItem
       ? {
           ...editingInitialItem,
+          variants: getItemVariants(editingInitialItem),
           filterValues: { ...getItemFilterValues(editingInitialItem) },
         }
       : null
   );
+  const [variantDraft, setVariantDraft] = useState('');
   const [originalPhase, setOriginalPhase] = useState<PhaseId | null>(
     editingInitialItem ? editingInitialItem.phase : null
   );
@@ -129,8 +132,10 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
     if (editingInitialItem) {
       setModalItem({
         ...editingInitialItem,
+        variants: getItemVariants(editingInitialItem),
         filterValues: { ...getItemFilterValues(editingInitialItem) },
       });
+      setVariantDraft('');
       setOriginalPhase(editingInitialItem.phase);
       setIsNewModal(false);
       onClearInitialEdit();
@@ -196,7 +201,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         if (q) {
           const fullTitle = formatConditionTitle(
             item.title,
-            item.variant ? [item.variant] : []
+            getItemVariants(item)
           ).toLowerCase();
           if (!fullTitle.includes(q)) return false;
         }
@@ -268,6 +273,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
       id: `vlastni-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       title: '',
       variant: '',
+      variants: [],
       description: '',
       phase: targetPhase,
       order: nextOrder,
@@ -285,6 +291,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
       createdBy: 'user',
       updatedAtIso: new Date().toISOString(),
     });
+    setVariantDraft('');
     setOriginalPhase(null);
     setIsNewModal(true);
   };
@@ -292,10 +299,37 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
   const openEditItem = (item: ChecklistItemTemplate) => {
     setModalItem({
       ...item,
+      variants: getItemVariants(item),
       filterValues: { ...getItemFilterValues(item) },
     });
+    setVariantDraft('');
     setOriginalPhase(item.phase);
     setIsNewModal(false);
+  };
+
+  const addVariantDraft = () => {
+    if (!modalItem) return;
+    const clean = variantDraft.trim();
+    if (!clean) return;
+    const nextVariants = getItemVariants({
+      variants: [...getItemVariants(modalItem), clean],
+    });
+    setModalItem({
+      ...modalItem,
+      variant: nextVariants[0] ?? '',
+      variants: nextVariants,
+    });
+    setVariantDraft('');
+  };
+
+  const removeModalVariant = (idxToRemove: number) => {
+    if (!modalItem) return;
+    const nextVariants = getItemVariants(modalItem).filter((_, idx) => idx !== idxToRemove);
+    setModalItem({
+      ...modalItem,
+      variant: nextVariants[0] ?? '',
+      variants: nextVariants,
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -326,12 +360,18 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         }
       }
       const split = splitFilterValuesForDefaultContact(fv);
+      const finalVariants = getItemVariants({
+        variants: variantDraft.trim()
+          ? [...getItemVariants(modalItem), variantDraft.trim()]
+          : getItemVariants(modalItem),
+      });
 
       await onSaveItem(
         {
           ...modalItem,
           title: modalItem.title.trim(),
-          variant: (modalItem.variant || '').trim(),
+          variant: finalVariants[0] ?? '',
+          variants: finalVariants,
           order: nextOrder,
           customerTypes: split.customerTypes,
           voltages: split.voltages,
@@ -345,6 +385,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
         isNewModal
       );
       setModalItem(null);
+      setVariantDraft('');
       setOriginalPhase(null);
     } finally {
       setSaving(false);
@@ -803,8 +844,11 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
 
                           <h3 className="db-item-title">
                             {item.title}
-                            {item.variant?.trim() && (
-                              <span className="db-item-variant"> ({item.variant.trim()})</span>
+                            {getItemVariants(item).length > 0 && (
+                              <span className="db-item-variant">
+                                {' '}
+                                ({getItemVariants(item).join(' + ')})
+                              </span>
                             )}
                           </h3>
 
@@ -826,7 +870,7 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
                               onClick={() => {
                                 const displayName = formatConditionTitle(
                                   item.title,
-                                  item.variant ? [item.variant] : []
+                                  getItemVariants(item)
                                 );
                                 if (window.confirm(`Smazat „${displayName}“?`)) {
                                   onDeleteItem(item.id);
@@ -941,21 +985,57 @@ export const TemplateDatabaseView: React.FC<TemplateDatabaseViewProps> = ({
               <div className="field-group">
                 <div className="field-label-row">
                   <label className="field-label" htmlFor="edit-item-variant">
-                    Upřesnění / varianta
+                    Upřesnění / varianty
                   </label>
                   <span className="field-hint">
                     volitelné · při sloučení se spojí např. (HDS + US)
                   </span>
                 </div>
-                <input
-                  id="edit-item-variant"
-                  type="text"
-                  maxLength={120}
-                  className="text-input"
-                  value={modalItem.variant || ''}
-                  onChange={(e) => setModalItem({ ...modalItem, variant: e.target.value })}
-                  placeholder="Např. HDS, US…"
-                />
+                {getItemVariants(modalItem).length > 0 && (
+                  <div className="variant-chips-list">
+                    {getItemVariants(modalItem).map((v, idx) => (
+                      <span key={`${v}-${idx}`} className="variant-chip">
+                        <span>{v}</span>
+                        <button
+                          type="button"
+                          className="variant-chip-remove"
+                          onClick={() => removeModalVariant(idx)}
+                          title={`Odebrat variantu „${v}“`}
+                          aria-label={`Odebrat variantu ${v}`}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="variant-input-row">
+                  <input
+                    id="edit-item-variant"
+                    type="text"
+                    maxLength={120}
+                    className="text-input"
+                    value={variantDraft}
+                    onChange={(e) => setVariantDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addVariantDraft();
+                      }
+                    }}
+                    placeholder="Např. HDS, US…"
+                  />
+                  <button
+                    id="btn-add-item-variant"
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={addVariantDraft}
+                    disabled={!variantDraft.trim()}
+                  >
+                    <Plus size={14} />
+                    Přidat
+                  </button>
+                </div>
               </div>
 
               <div className="field-group">

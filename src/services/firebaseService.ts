@@ -37,6 +37,7 @@ import {
   type FeedbackEntry,
   type FilterParamDefinition,
   type FilterValues,
+  getItemVariants,
   hasFullLegacyVyrobnaOptions,
   LEGACY_VYROBNA_OPTION_IDS,
   legacyItemToFilterValues,
@@ -389,45 +390,66 @@ function sanitizeGroups(raw: unknown): PhaseGroup[] | null {
 
 function encodeDescriptionWithVariant(
   description: string,
-  variant: string | undefined,
+  variantsInput: readonly string[] | undefined,
   fallbackTitle: string
 ): string {
-  const cleanVariant = (variant || '').trim().slice(0, 200);
+  const cleanVariants = getItemVariants({ variants: variantsInput ? [...variantsInput] : [] }).map(
+    (v) => v.slice(0, 120)
+  );
   const cleanDesc = description.trim();
-  if (!cleanVariant) {
+  if (cleanVariants.length === 0) {
     return (cleanDesc || fallbackTitle.trim() || '-').slice(0, 2000);
   }
-  const encoded = `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: cleanDesc })}`;
+  const payload =
+    cleanVariants.length === 1
+      ? { v: cleanVariants[0], d: cleanDesc }
+      : { vs: cleanVariants, d: cleanDesc };
+  const encoded = `${VARIANT_DESC_PREFIX}${JSON.stringify(payload)}`;
   if (encoded.length <= 2000) {
     return encoded;
   }
-  const overhead = `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: '' })}`.length;
+  const emptyDescPayload =
+    cleanVariants.length === 1
+      ? { v: cleanVariants[0], d: '' }
+      : { vs: cleanVariants, d: '' };
+  const overhead = `${VARIANT_DESC_PREFIX}${JSON.stringify(emptyDescPayload)}`.length;
   const maxDescLen = Math.max(0, 2000 - overhead - 16);
-  return `${VARIANT_DESC_PREFIX}${JSON.stringify({ v: cleanVariant, d: cleanDesc.slice(0, maxDescLen) })}`.slice(
-    0,
-    2000
-  );
+  const trimmedPayload =
+    cleanVariants.length === 1
+      ? { v: cleanVariants[0], d: cleanDesc.slice(0, maxDescLen) }
+      : { vs: cleanVariants, d: cleanDesc.slice(0, maxDescLen) };
+  return `${VARIANT_DESC_PREFIX}${JSON.stringify(trimmedPayload)}`.slice(0, 2000);
 }
 
 function decodeDescriptionWithVariant(rawDesc: unknown): {
   description: string;
   variant: string;
+  variants: string[];
 } {
   const str = String(rawDesc || '');
   if (!str.startsWith(VARIANT_DESC_PREFIX)) {
-    return { description: str, variant: '' };
+    return { description: str, variant: '', variants: [] };
   }
   try {
     const parsed = JSON.parse(str.slice(VARIANT_DESC_PREFIX.length)) as {
       v?: unknown;
+      vs?: unknown;
       d?: unknown;
     };
+    const variants = Array.isArray(parsed.vs)
+      ? getItemVariants({
+          variants: parsed.vs.filter((x): x is string => typeof x === 'string'),
+        })
+      : typeof parsed.v === 'string' && parsed.v.trim()
+        ? getItemVariants({ variant: parsed.v })
+        : [];
     return {
-      variant: typeof parsed.v === 'string' ? parsed.v.trim() : '',
+      variant: variants[0] ?? '',
+      variants,
       description: typeof parsed.d === 'string' ? parsed.d : '',
     };
   } catch {
-    return { description: str, variant: '' };
+    return { description: str, variant: '', variants: [] };
   }
 }
 
@@ -457,15 +479,20 @@ function normalizeChecklistItem(raw: Partial<ChecklistItemTemplate>): ChecklistI
         });
 
   const decodedDesc = decodeDescriptionWithVariant(raw.description);
-  const cleanVariant =
-    typeof raw.variant === 'string' && raw.variant.trim().length > 0
-      ? raw.variant.trim()
-      : decodedDesc.variant;
+  const directVariants = getItemVariants({
+    variant: raw.variant,
+    variants: raw.variants,
+  });
+  const finalVariants =
+    Array.isArray(raw.variants) || (typeof raw.variant === 'string' && raw.variant.trim().length > 0)
+      ? directVariants
+      : decodedDesc.variants;
 
   return {
     id: String(raw.id || ''),
     title: String(raw.title || ''),
-    variant: cleanVariant,
+    variant: finalVariants[0] ?? '',
+    variants: finalVariants,
     description: decodedDesc.description,
     phase: String(raw.phase || 'FAZE_1_PRIPRAVA'),
     order: Number(raw.order ?? 100),
@@ -1065,6 +1092,7 @@ export async function connectAndSubscribeFirebase(
           id: docSnap.id,
           title: String(d.title || ''),
           variant: decodedDesc.variant,
+          variants: decodedDesc.variants,
           description: decodedDesc.description,
           phase: decoded.phase,
           order: Number(d.order ?? 100),
@@ -1350,7 +1378,7 @@ export async function seedDefaultsToFirestore(): Promise<void> {
     const encoded = encodePhaseForFirestore(item.phase, item.deadlineBadge);
     batch.set(ref, {
       title: item.title,
-      description: encodeDescriptionWithVariant(item.description, item.variant, item.title),
+      description: encodeDescriptionWithVariant(item.description, getItemVariants(item), item.title),
       phase: encoded.phase,
       order: item.order,
       reference: encodeFiltersForFirestore(item),
@@ -1376,12 +1404,14 @@ export async function upsertChecklistItem(
   const nowIso = new Date().toISOString();
   const uid = currentAuth?.currentUser?.uid || item.createdBy || 'local-user';
   const safeTitle = item.title.trim();
-  const safeVariant = (item.variant || '').trim();
+  const safeVariants = getItemVariants(item);
+  const safeVariant = safeVariants[0] ?? '';
   const safeDescription = item.description.trim() || safeTitle;
   const updated: ChecklistItemTemplate = {
     ...item,
     title: safeTitle,
     variant: safeVariant,
+    variants: safeVariants,
     description: safeDescription,
     createdBy: isNew ? uid : item.createdBy || uid,
     updatedAtIso: nowIso,
@@ -1393,7 +1423,7 @@ export async function upsertChecklistItem(
     const encodedFilters = encodeFiltersForFirestore(updated);
     const encodedDesc = encodeDescriptionWithVariant(
       updated.description,
-      updated.variant,
+      updated.variants,
       updated.title
     );
     if (isNew) {
@@ -1680,7 +1710,7 @@ export async function syncLocalItemsAndProjectsToCloud(
     const encoded = encodePhaseForFirestore(item.phase, item.deadlineBadge);
     batch.set(ref, {
       title: item.title,
-      description: encodeDescriptionWithVariant(item.description, item.variant, item.title),
+      description: encodeDescriptionWithVariant(item.description, getItemVariants(item), item.title),
       phase: encoded.phase,
       order: item.order,
       reference: encodeFiltersForFirestore(item),
@@ -2048,7 +2078,8 @@ export async function upsertContactChecklistItem(
   );
   const split = splitFilterValuesForDefaultContact(cleanFilterValues);
   const safeTitle = item.title.trim();
-  const safeVariant = (item.variant || '').trim();
+  const safeVariants = getItemVariants(item);
+  const safeVariant = safeVariants[0] ?? '';
   const safeDescription = item.description.trim() || safeTitle;
 
   if (contactId === DEFAULT_CONTACT_ID) {
@@ -2057,6 +2088,7 @@ export async function upsertContactChecklistItem(
         ...item,
         title: safeTitle,
         variant: safeVariant,
+        variants: safeVariants,
         description: safeDescription,
         customerTypes: split.customerTypes,
         voltages: split.voltages,
@@ -2094,6 +2126,7 @@ export async function upsertContactChecklistItem(
     ...item,
     title: safeTitle,
     variant: safeVariant,
+    variants: safeVariants,
     description: safeDescription,
     customerTypes: split.customerTypes,
     voltages: split.voltages,

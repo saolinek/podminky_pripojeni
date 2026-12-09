@@ -103,6 +103,7 @@ export interface ChecklistItemTemplate {
   id: string;
   title: string;
   variant?: string;
+  variants?: string[];
   description: string;
   phase: PhaseId;
   order: number;
@@ -885,6 +886,29 @@ export function formatConditionTitle(title: string, variants: readonly string[])
   return `${cleanTitle} (${cleanVariants.join(' + ')})`;
 }
 
+export function getItemVariants(item: {
+  variant?: string;
+  variants?: readonly string[];
+}): string[] {
+  const rawList = Array.isArray(item.variants)
+    ? item.variants
+    : item.variant
+      ? [item.variant]
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawList) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean) continue;
+    const key = clean.replace(/\s+/g, ' ').toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export function mergeDuplicateChecklistItems(
   items: readonly ChecklistItemTemplate[]
 ): MergedChecklistItem[] {
@@ -895,11 +919,11 @@ export function mergeDuplicateChecklistItems(
   for (const item of sorted) {
     const titleKey = normalizeConditionTitleKey(item.title);
     const mapKey = `${item.phase}::${titleKey}`;
-    const itemVariant = (item.variant || '').trim();
+    const itemVariants = getItemVariants(item);
     const existing = titleKey ? byGroupAndTitle.get(mapKey) : undefined;
 
     if (!existing) {
-      const variants = itemVariant ? [itemVariant] : [];
+      const variants = [...itemVariants];
       const entry: MergedChecklistItem = {
         key: item.id,
         primaryItem: item,
@@ -918,15 +942,19 @@ export function mergeDuplicateChecklistItems(
     } else {
       existing.sourceItems.push(item);
       existing.sourceIds.push(item.id);
-      if (itemVariant) {
+      let variantsChanged = false;
+      for (const itemVariant of itemVariants) {
         const variantKey = itemVariant.replace(/\s+/g, ' ').toLowerCase();
         const alreadyHas = existing.variants.some(
           (v) => v.replace(/\s+/g, ' ').toLowerCase() === variantKey
         );
         if (!alreadyHas) {
           existing.variants.push(itemVariant);
-          existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
+          variantsChanged = true;
         }
+      }
+      if (variantsChanged) {
+        existing.displayTitle = formatConditionTitle(existing.title, existing.variants);
       }
     }
   }

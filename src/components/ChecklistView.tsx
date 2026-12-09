@@ -12,6 +12,7 @@ import {
   type FilterParamDefinition,
   type FilterValues,
   formatConditionTitle,
+  getItemVariants,
   matchesFilterConfig,
   type MergedChecklistItem,
   mergeDuplicateChecklistItems,
@@ -331,24 +332,27 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                                         <div className="merged-edit-menu-head">
                                           Sloučené podmínky ({item.sourceItems.length})
                                         </div>
-                                        {item.sourceItems.map((src, idx) => (
-                                          <button
-                                            key={src.id}
-                                            type="button"
-                                            role="menuitem"
-                                            className="merged-edit-menu-item"
-                                            onClick={() => {
-                                              setOpenEditMenuKey(null);
-                                              onEditTemplateItem(src);
-                                            }}
-                                          >
-                                            <span>
-                                              {src.variant?.trim()
-                                                ? formatConditionTitle(src.title, [src.variant])
-                                                : `${src.title} (#${idx + 1})`}
-                                            </span>
-                                          </button>
-                                        ))}
+                                        {item.sourceItems.map((src, idx) => {
+                                          const srcVariants = getItemVariants(src);
+                                          return (
+                                            <button
+                                              key={src.id}
+                                              type="button"
+                                              role="menuitem"
+                                              className="merged-edit-menu-item"
+                                              onClick={() => {
+                                                setOpenEditMenuKey(null);
+                                                onEditTemplateItem(src);
+                                              }}
+                                            >
+                                              <span>
+                                                {srcVariants.length > 0
+                                                  ? formatConditionTitle(src.title, srcVariants)
+                                                  : `${src.title} (#${idx + 1})`}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
                                       </div>
                                     )}
                                   </div>

@@ -1669,6 +1669,55 @@ h3 {
   font-weight: 450;
 }
 
+.variant-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.variant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.35rem 0.22rem 0.6rem;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 550;
+}
+
+.variant-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.variant-chip-remove:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.variant-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.variant-input-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
 .db-item-row .row-actions {
   display: flex;
   gap: 0.1rem;
