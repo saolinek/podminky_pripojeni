@@ -661,31 +661,15 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
             </div>
           )}
 
-          <div className="inline-add-presets">
-            <button
-              id="btn-add-filter-param"
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => addDraftParam('single')}
-            >
-              <Plus size={13} />
-              Přidat filtr
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => addDraftParam('yesno')}
-            >
-              + Ano / Ne
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => addDraftParam('multi')}
-            >
-              + Více výběrů
-            </button>
-          </div>
+          <button
+            id="btn-add-filter-param"
+            type="button"
+            className="btn-add-dashed"
+            onClick={() => addDraftParam('single')}
+          >
+            <Plus size={14} />
+            Přidat filtr
+          </button>
         </div>
 
         <div className="inline-builder-footer">
@@ -705,7 +689,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
             disabled={saving}
           >
             <Check size={14} />
-            {saving ? 'Ukládám…' : 'Uložit filtry'}
+            {saving ? 'Ukládám…' : 'Uložit'}
           </button>
         </div>
       </aside>
@@ -718,21 +702,16 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
   return (
     <aside className="surface-card config-sticky" aria-label="Parametry zdroje">
       <div className="card-header">
-        <div className="config-header-title-wrap">
-          <h2 className="card-title">Parametry zdroje</h2>
-          <span className="config-contact-subtitle" title={contactName}>
-            {contactName}
-          </span>
-        </div>
+        <h2 className="card-title">Parametry zdroje</h2>
 
-        <div className="row" style={{ gap: '0.25rem' }}>
+        <div className="row" style={{ gap: '0.2rem' }}>
           {isAdmin && (
             <button
               id="btn-config-edit-filters"
               type="button"
-              className="btn btn-secondary btn-xs"
+              className="btn btn-ghost btn-xs"
               onClick={() => onSetEditingFilters(true)}
-              title="Vytvářet a upravovat filtry"
+              title="Upravit filtry"
             >
               <SlidersHorizontal size={13} />
               Upravit
@@ -746,7 +725,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
             title="Obnovit výchozí"
             aria-label="Obnovit výchozí"
           >
-            <RotateCcw size={15} />
+            <RotateCcw size={14} />
           </button>
         </div>
       </div>
@@ -755,7 +734,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
         {filterSchema.length === 0 ? (
           <div className="config-empty-filters">
             <p className="field-hint" style={{ margin: '0 0 0.75rem' }}>
-              Pro tento kontakt zatím nejsou nastavené žádné filtry.
+              Zatím nejsou nastavené žádné filtry.
             </p>
             {isAdmin && (
               <button
@@ -764,7 +743,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
                 onClick={() => onSetEditingFilters(true)}
               >
                 <Plus size={14} />
-                Vytvořit první filtr
+                Vytvořit filtr
               </button>
             )}
           </div>
@@ -782,10 +761,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
 
             return (
               <div key={param.id} className="field-group">
-                <div className="field-label-row">
-                  <span className="field-label">{param.label}</span>
-                  {isMulti && <span className="field-hint">více voleb</span>}
-                </div>
+                <span className="field-label">{param.label}</span>
                 <div className={gridClass}>
                   {param.options.map((opt, idx) => {
                     const isSelected = selected.includes(opt.id);
@@ -809,8 +785,7 @@ export const PlantConfigurator: React.FC<PlantConfiguratorProps> = ({
                         }
                         title={opt.hint}
                       >
-                        <span>{opt.label}</span>
-                        {opt.hint && <span className="choice-btn-hint">{opt.hint}</span>}
+                        {opt.label}
                       </button>
                     );
                   })}

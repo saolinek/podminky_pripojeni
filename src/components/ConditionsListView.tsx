@@ -13,7 +13,6 @@ import {
   LogOut,
   Plus,
   Search,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -65,8 +64,6 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
   contactName,
   groups,
   conditions,
-  rules,
-  adminRole,
   canImportLegacy,
   onSaveCondition,
   onDeleteCondition,
@@ -83,31 +80,17 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
   const [quickAddingGroup, setQuickAddingGroup] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
-  // Condition edit/create modal
   const [modalItem, setModalItem] = useState<ConditionItem | null>(null);
   const [isNewModal, setIsNewModal] = useState(false);
   const [originalPhase, setOriginalPhase] = useState<PhaseId | null>(null);
   const [savingItem, setSavingItem] = useState(false);
 
-  // Group create/rename modal
   const [groupModal, setGroupModal] = useState<{ id: PhaseId | null; title: string } | null>(null);
   const [savingGroup, setSavingGroup] = useState(false);
 
-  // Drag-and-drop state
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetItemId, setDropTargetItemId] = useState<string | null>(null);
   const [dropTargetPhaseId, setDropTargetPhaseId] = useState<PhaseId | null>(null);
-
-  // Usage count per condition across all configured combinations
-  const usageCountByConditionId = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const rule of Object.values(rules)) {
-      for (const cid of rule.conditionIds) {
-        counts[cid] = (counts[cid] ?? 0) + 1;
-      }
-    }
-    return counts;
-  }, [rules]);
 
   const filteredConditions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -223,21 +206,20 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
     const next = [...groups];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    await onSaveGroups(next, 'Pořadí skupin uloženo.');
+    await onSaveGroups(next);
   };
 
   const handleDeleteGroupClick = async (group: PhaseGroup) => {
     const count = conditions.filter((c) => c.phase === group.id).length;
     const msg =
       count > 0
-        ? `Opravdu odstranit skupinu „${group.title}“ a všech ${count} jejích podmínek?`
-        : `Opravdu odstranit skupinu „${group.title}“?`;
+        ? `Odstranit skupinu „${group.title}“ a všech ${count} jejích podmínek?`
+        : `Odstranit skupinu „${group.title}“?`;
     if (window.confirm(msg)) {
       await onDeleteGroup(group.id);
     }
   };
 
-  // Drag-and-drop reordering
   const handleDropOnItem = async (targetItem: ConditionItem) => {
     if (!draggedId || draggedId === targetItem.id) {
       setDraggedId(null);
@@ -296,7 +278,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
   const handleImportClick = async () => {
     if (
       !window.confirm(
-        'Načíst názvy podmínek z původní databáze do tohoto seznamu? Duplicitní názvy se přeskočí.'
+        'Načíst názvy podmínek z původní databáze do tohoto seznamu? Duplicity se přeskočí.'
       )
     ) {
       return;
@@ -312,37 +294,36 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
   return (
     <section className="db-view" aria-label="Seznam podmínek">
       <div className="db-top-bar">
-        <div>
-          <h2 className="db-heading">Seznam podmínek · {contactName}</h2>
-          <p className="db-subheading">
-            Zde spravujete pouze samotné podmínky a jejich skupiny. Přiřazení k filtrům pak
-            jednoduše naklikáte v záložce Checklist.
-          </p>
+        <div className="row" style={{ gap: '0.6rem', alignItems: 'baseline' }}>
+          <h2 className="db-heading">Podmínky</h2>
+          <span className="db-contact-tag">{contactName}</span>
         </div>
 
         <div className="db-admin-actions">
-          <span className="admin-role-pill">
-            <ShieldCheck size={13} />
-            {adminRole === 'superadmin' ? 'Superadmin' : 'Admin'}
-          </span>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-ghost btn-xs"
             onClick={onOpenChangePassword}
+            title="Změnit heslo správce"
           >
             <KeyRound size={13} />
             Heslo
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onLogout}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            onClick={onLogout}
+            title="Odhlásit správce"
+          >
             <LogOut size={13} />
             Odhlásit
           </button>
         </div>
       </div>
 
-      <div className="surface-card db-toolbar">
-        <div className="search-wrap" style={{ flex: 1, minWidth: 220 }}>
-          <Search size={15} className="search-icon" />
+      <div className="db-toolbar-clean">
+        <div className="search-wrap" style={{ flex: 1, minWidth: 200 }}>
+          <Search size={14} className="search-icon" />
           <input
             type="search"
             className="search-input"
@@ -352,14 +333,14 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
           />
         </div>
 
-        <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
           {canImportLegacy && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleImportClick}
               disabled={importing}
-              title="Načíst názvy podmínek ze staré databáze"
+              title="Načíst názvy podmínek z původní verze"
             >
               <Download size={14} />
               {importing ? 'Importuji…' : 'Import z v1'}
@@ -372,7 +353,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
             onClick={() => setGroupModal({ id: null, title: '' })}
           >
             <FolderPlus size={14} />
-            Nová skupina
+            Skupina
           </button>
           <button
             id="btn-new-condition"
@@ -382,22 +363,22 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
             onClick={() => openNewConditionModal()}
           >
             <Plus size={14} />
-            Nová podmínka
+            Podmínka
           </button>
         </div>
       </div>
 
       {groups.length === 0 ? (
         <div className="surface-card empty-state" style={{ padding: '3rem 1.5rem' }}>
-          <Layers size={28} style={{ color: 'var(--ink-3)', marginBottom: '0.5rem' }} />
-          <p>Zatím nemáte žádnou skupinu podmínek.</p>
+          <Layers size={24} style={{ color: 'var(--ink-3)', marginBottom: '0.5rem' }} />
+          <p>Zatím nemáte žádnou skupinu.</p>
           <button
             type="button"
             className="btn btn-accent btn-sm"
             onClick={() => setGroupModal({ id: null, title: '' })}
           >
             <FolderPlus size={14} />
-            Vytvořit první skupinu
+            Vytvořit skupinu
           </button>
         </div>
       ) : (
@@ -430,18 +411,18 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                     onClick={() => toggleGroup(group.id)}
                     aria-expanded={!isCollapsed}
                   >
-                    {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                    {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                     <span className="phase-title">{group.title}</span>
                     <span className="phase-count">{groupItems.length}</span>
                   </button>
 
-                  <div className="row" style={{ gap: '0.2rem' }}>
+                  <div className="phase-header-actions">
                     <button
                       type="button"
                       className="icon-btn sm"
                       disabled={groupIdx === 0}
                       onClick={() => moveGroup(groupIdx, -1)}
-                      title="Posunout skupinu výš"
+                      title="Posunout výš"
                     >
                       <ArrowUp size={13} />
                     </button>
@@ -450,7 +431,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                       className="icon-btn sm"
                       disabled={groupIdx === groups.length - 1}
                       onClick={() => moveGroup(groupIdx, 1)}
-                      title="Posunout skupinu níž"
+                      title="Posunout níž"
                     >
                       <ArrowDown size={13} />
                     </button>
@@ -458,7 +439,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                       type="button"
                       className="icon-btn sm"
                       onClick={() => setGroupModal({ id: group.id, title: group.title })}
-                      title="Přejmenovat skupinu"
+                      title="Přejmenovat"
                     >
                       <Edit3 size={13} />
                     </button>
@@ -475,107 +456,82 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
 
                 {!isCollapsed && (
                   <div className="conditions-list-body">
-                    {groupItems.length === 0 ? (
-                      <div className="conditions-empty-row">
-                        V této skupině zatím nejsou žádné podmínky.
-                      </div>
-                    ) : (
-                      groupItems.map((item) => {
-                        const usedInCount = usageCountByConditionId[item.id] ?? 0;
-                        const isDragging = draggedId === item.id;
-                        const isDropTarget = dropTargetItemId === item.id;
+                    {groupItems.map((item) => {
+                      const isDragging = draggedId === item.id;
+                      const isDropTarget = dropTargetItemId === item.id;
 
-                        return (
-                          <div
-                            key={item.id}
-                            draggable
-                            onDragStart={() => setDraggedId(item.id)}
-                            onDragEnd={() => {
-                              setDraggedId(null);
-                              setDropTargetItemId(null);
-                              setDropTargetPhaseId(null);
-                            }}
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              if (dropTargetItemId !== item.id) setDropTargetItemId(item.id);
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              void handleDropOnItem(item);
-                            }}
-                            className={`condition-list-row ${isDragging ? 'dragging' : ''} ${
-                              isDropTarget ? 'drop-target' : ''
-                            }`}
-                          >
-                            <span className="drag-handle" title="Přetáhněte pro změnu pořadí">
-                              <GripVertical size={15} />
-                            </span>
+                      return (
+                        <div
+                          key={item.id}
+                          draggable
+                          onDragStart={() => setDraggedId(item.id)}
+                          onDragEnd={() => {
+                            setDraggedId(null);
+                            setDropTargetItemId(null);
+                            setDropTargetPhaseId(null);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (dropTargetItemId !== item.id) setDropTargetItemId(item.id);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleDropOnItem(item);
+                          }}
+                          className={`condition-list-row ${isDragging ? 'dragging' : ''} ${
+                            isDropTarget ? 'drop-target' : ''
+                          }`}
+                        >
+                          <span className="drag-handle" title="Přetáhněte pro změnu pořadí">
+                            <GripVertical size={14} />
+                          </span>
 
-                            <div className="condition-list-content">
-                              <div className="condition-list-title">{item.title}</div>
-                              {item.description && (
-                                <div className="condition-list-desc">{item.description}</div>
-                              )}
-                            </div>
-
-                            <span
-                              className={`condition-usage-pill ${usedInCount === 0 ? 'unused' : ''}`}
-                              title={
-                                usedInCount > 0
-                                  ? `Použito v ${usedInCount} kombinacích filtrů`
-                                  : 'Zatím nepřiřazeno k žádnému filtru'
-                              }
-                            >
-                              {usedInCount === 0
-                                ? 'nepřiřazeno'
-                                : usedInCount === 1
-                                  ? '1 filtr'
-                                  : usedInCount < 5
-                                    ? `${usedInCount} filtry`
-                                    : `${usedInCount} filtrů`}
-                            </span>
-
-                            <div className="condition-list-actions">
-                              <button
-                                type="button"
-                                className="icon-btn sm"
-                                onClick={() => openEditConditionModal(item)}
-                                title="Upravit podmínku"
-                              >
-                                <Edit3 size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="icon-btn sm danger"
-                                onClick={() => {
-                                  if (
-                                    window.confirm(`Opravdu smazat podmínku „${item.title}“?`)
-                                  ) {
-                                    void onDeleteCondition(item.id);
-                                  }
-                                }}
-                                title="Smazat podmínku"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
+                          <div className="condition-list-content">
+                            <div className="condition-list-title">{item.title}</div>
+                            {item.description && (
+                              <div className="condition-list-desc">{item.description}</div>
+                            )}
                           </div>
-                        );
-                      })
-                    )}
+
+                          <div className="condition-list-actions hover-actions">
+                            <button
+                              type="button"
+                              className="icon-btn sm"
+                              onClick={() => openEditConditionModal(item)}
+                              title="Upravit"
+                            >
+                              <Edit3 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn sm danger"
+                              onClick={() => {
+                                if (window.confirm(`Smazat podmínku „${item.title}“?`)) {
+                                  void onDeleteCondition(item.id);
+                                }
+                              }}
+                              title="Smazat"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
 
                     <form
-                      className="quick-add-condition-row"
+                      className="quick-add-minimal"
                       onSubmit={(e) => {
                         e.preventDefault();
                         void handleQuickAdd(group.id);
                       }}
                     >
+                      <Plus size={14} className="quick-add-icon" />
                       <input
                         type="text"
-                        className="text-input quick-add-input"
+                        className="quick-add-bare-input"
                         value={quickAddByGroup[group.id] ?? ''}
                         onChange={(e) =>
                           setQuickAddByGroup((prev) => ({
@@ -583,21 +539,19 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                             [group.id]: e.target.value,
                           }))
                         }
-                        placeholder="+ Rychle přidat podmínku do této skupiny (Enter)…"
+                        placeholder="Přidat podmínku…"
                         maxLength={300}
                         disabled={quickAddingGroup === group.id}
                       />
-                      <button
-                        type="submit"
-                        className="btn btn-secondary btn-sm"
-                        disabled={
-                          quickAddingGroup === group.id ||
-                          !(quickAddByGroup[group.id] || '').trim()
-                        }
-                      >
-                        <Plus size={14} />
-                        Přidat
-                      </button>
+                      {(quickAddByGroup[group.id] || '').trim() && (
+                        <button
+                          type="submit"
+                          className="btn btn-secondary btn-xs"
+                          disabled={quickAddingGroup === group.id}
+                        >
+                          Přidat
+                        </button>
+                      )}
                     </form>
                   </div>
                 )}
@@ -607,7 +561,6 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
         </div>
       )}
 
-      {/* Clean Condition Modal (Title, Group, Optional Description ONLY) */}
       {modalItem && (
         <div
           className="modal-backdrop"
@@ -633,7 +586,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
             <div className="modal-body">
               <div className="field-group">
                 <label className="field-label" htmlFor="cond-title">
-                  Název podmínky *
+                  Název *
                 </label>
                 <input
                   id="cond-title"
@@ -668,7 +621,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
 
               <div className="field-group" style={{ marginBottom: 0 }}>
                 <label className="field-label" htmlFor="cond-desc">
-                  Doplňující popis / poznámka (volitelné)
+                  Popis (volitelné)
                 </label>
                 <textarea
                   id="cond-desc"
@@ -676,7 +629,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                   rows={3}
                   value={modalItem.description}
                   onChange={(e) => setModalItem({ ...modalItem, description: e.target.value })}
-                  placeholder="Volitelné upřesnění pro uživatele…"
+                  placeholder="Volitelné upřesnění…"
                   maxLength={1500}
                 />
               </div>
@@ -696,14 +649,13 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                 className="btn btn-accent"
                 disabled={savingItem || !modalItem.title.trim()}
               >
-                {savingItem ? 'Ukládám…' : isNewModal ? 'Přidat podmínku' : 'Uložit změny'}
+                {savingItem ? 'Ukládám…' : isNewModal ? 'Přidat' : 'Uložit'}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Group Create / Rename Modal */}
       {groupModal && (
         <div
           className="modal-backdrop"
@@ -759,7 +711,7 @@ export const ConditionsListView: React.FC<ConditionsListViewProps> = ({
                 className="btn btn-accent"
                 disabled={savingGroup || !groupModal.title.trim()}
               >
-                {savingGroup ? 'Ukládám…' : groupModal.id ? 'Uložit název' : 'Vytvořit skupinu'}
+                {savingGroup ? 'Ukládám…' : groupModal.id ? 'Uložit' : 'Vytvořit'}
               </button>
             </div>
           </form>

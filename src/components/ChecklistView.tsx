@@ -4,13 +4,10 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Layers,
   ListChecks,
   MessageSquare,
   Plus,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -19,7 +16,6 @@ import {
   type FilterParamDefinition,
   type FilterValues,
   formatCombinationLabel,
-  formatCombinationSummary,
   getCombinationKey,
   makeUniqueId,
   type PhaseGroup,
@@ -41,7 +37,11 @@ interface ChecklistViewProps {
   isAdmin: boolean;
   isAssignMode: boolean;
   onSetAssignMode: (active: boolean) => void;
-  onSaveCombinationConditions: (comboKey: string, filterValues: FilterValues, conditionIds: string[]) => Promise<void>;
+  onSaveCombinationConditions: (
+    comboKey: string,
+    filterValues: FilterValues,
+    conditionIds: string[]
+  ) => Promise<void>;
   onQuickCreateCondition: (cond: ConditionItem) => Promise<void>;
   onApplyFilterCombination: (values: FilterValues) => void;
   onOpenConditionsTab: () => void;
@@ -68,7 +68,6 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   onSetAssignMode,
   onSaveCombinationConditions,
   onQuickCreateCondition,
-  onApplyFilterCombination,
   onOpenConditionsTab,
   onToggleCheck,
   onSaveItemNote,
@@ -79,17 +78,11 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [assignSearch, setAssignSearch] = useState('');
-  const [showSavedCombos, setShowSavedCombos] = useState(false);
   const [copySourceKey, setCopySourceKey] = useState('');
   const [quickAddByGroup, setQuickAddByGroup] = useState<Record<string, string>>({});
 
   const comboKey = useMemo(
     () => getCombinationKey(filterValues, filterSchema),
-    [filterValues, filterSchema]
-  );
-
-  const summaryChips = useMemo(
-    () => formatCombinationSummary(filterValues, filterSchema),
     [filterValues, filterSchema]
   );
 
@@ -104,8 +97,9 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
     return new Set(raw.filter((id) => validConditionIds.has(id)));
   }, [rules, comboKey, validConditionIds]);
 
-  const configuredCombos = useMemo(() => {
+  const otherConfiguredCombos = useMemo(() => {
     return Object.values(rules)
+      .filter((r) => r.comboKey !== comboKey)
       .map((rule) => ({
         ...rule,
         validCount: rule.conditionIds.filter((id) => validConditionIds.has(id)).length,
@@ -113,7 +107,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
       }))
       .filter((r) => r.validCount > 0)
       .sort((a, b) => a.label.localeCompare(b.label, 'cs'));
-  }, [rules, validConditionIds, filterSchema]);
+  }, [rules, comboKey, validConditionIds, filterSchema]);
 
   const assignedConditions = useMemo(() => {
     return allConditions
@@ -151,12 +145,13 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
       .filter((c) => {
         if (!groupIdSet.has(c.phase)) return false;
         if (!q) return true;
-        return (
-          c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)
-        );
+        return c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q);
       })
       .sort((a, b) => a.order - b.order);
   }, [allConditions, groupIdSet, assignSearch]);
+
+  const allSelected =
+    validConditionIds.size > 0 && assignedIdSet.size === validConditionIds.size;
 
   const handleToggleAssignCondition = (condId: string) => {
     const next = new Set(assignedIdSet);
@@ -168,23 +163,20 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   const handleToggleAssignGroup = (groupId: PhaseId) => {
     const inGroup = allConditions.filter((c) => c.phase === groupId).map((c) => c.id);
     if (inGroup.length === 0) return;
-    const allSelected = inGroup.every((id) => assignedIdSet.has(id));
+    const allInGroup = inGroup.every((id) => assignedIdSet.has(id));
     const next = new Set(assignedIdSet);
-    if (allSelected) {
-      inGroup.forEach((id) => next.delete(id));
-    } else {
-      inGroup.forEach((id) => next.add(id));
-    }
+    if (allInGroup) inGroup.forEach((id) => next.delete(id));
+    else inGroup.forEach((id) => next.add(id));
     void onSaveCombinationConditions(comboKey, filterValues, Array.from(next));
   };
 
-  const handleSelectAllAssign = () => {
-    const allIds = allConditions.filter((c) => groupIdSet.has(c.phase)).map((c) => c.id);
-    void onSaveCombinationConditions(comboKey, filterValues, allIds);
-  };
-
-  const handleClearAllAssign = () => {
-    void onSaveCombinationConditions(comboKey, filterValues, []);
+  const handleToggleAllAssign = () => {
+    if (allSelected) {
+      void onSaveCombinationConditions(comboKey, filterValues, []);
+    } else {
+      const allIds = allConditions.filter((c) => groupIdSet.has(c.phase)).map((c) => c.id);
+      void onSaveCombinationConditions(comboKey, filterValues, allIds);
+    }
   };
 
   const handleCopyFromCombo = (sourceKey: string) => {
@@ -235,135 +227,72 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   };
 
   // ============================================================================
-  // Render: Admin Assignment Mode ("Přiřadit podmínky pro tento filtr")
+  // Render: Admin Assignment Mode (Clean & Simple)
   // ============================================================================
   if (isAdmin && isAssignMode) {
     return (
       <section aria-label="Přiřazení podmínek k filtru">
         <div className="assign-banner sticky-progress">
-          <div className="assign-banner-top">
-            <div>
-              <div className="assign-banner-title">
-                <ListChecks size={17} />
-                <span>Přiřazení podmínek pro vybraný filtr</span>
-              </div>
-              <div className="combo-chips-row">
-                {summaryChips.length === 0 ? (
-                  <span className="combo-chip">Vše (bez filtru)</span>
-                ) : (
-                  summaryChips.map((chip) => (
-                    <span key={chip.paramId} className="combo-chip">
-                      <span className="combo-chip-key">{chip.paramLabel}:</span>{' '}
-                      <strong>{chip.optionLabels.join(', ')}</strong>
-                    </span>
-                  ))
-                )}
-              </div>
+          <div className="assign-header-row">
+            <div className="assign-header-left">
+              <span className="assign-banner-title">
+                <ListChecks size={16} />
+                Přiřadit podmínky
+              </span>
+              <span className="assign-counter">
+                {assignedIdSet.size} / {validConditionIds.size}
+              </span>
             </div>
 
-            <button
-              id="btn-finish-assign"
-              type="button"
-              className="btn btn-accent btn-sm"
-              onClick={() => onSetAssignMode(false)}
-            >
-              <Check size={14} />
-              Hotovo
-            </button>
-          </div>
-
-          <div className="assign-banner-controls">
-            <span className="assign-counter">
-              Zaškrtnuto <strong>{assignedIdSet.size}</strong> z{' '}
-              <strong>{validConditionIds.size}</strong> podmínek
-            </span>
-
-            <div className="assign-quick-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={handleSelectAllAssign}
-                disabled={validConditionIds.size === 0}
-              >
-                Vybrat vše
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                onClick={handleClearAllAssign}
-                disabled={assignedIdSet.size === 0}
-              >
-                Zrušit vše
-              </button>
-
-              {configuredCombos.filter((c) => c.comboKey !== comboKey).length > 0 && (
-                <div className="copy-combo-wrap">
-                  <Copy size={12} className="copy-combo-icon" />
-                  <select
-                    className="select-input copy-combo-select"
-                    value={copySourceKey}
-                    onChange={(e) => handleCopyFromCombo(e.target.value)}
-                    aria-label="Zkopírovat výběr z jiné kombinace"
-                  >
-                    <option value="">Zkopírovat z jiné kombinace…</option>
-                    {configuredCombos
-                      .filter((c) => c.comboKey !== comboKey)
-                      .map((c) => (
-                        <option key={c.comboKey} value={c.comboKey}>
-                          {c.label} ({c.validCount})
-                        </option>
-                      ))}
-                  </select>
-                </div>
+            <div className="row" style={{ gap: '0.4rem' }}>
+              {validConditionIds.size > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={handleToggleAllAssign}
+                >
+                  {allSelected ? 'Zrušit vše' : 'Vybrat vše'}
+                </button>
               )}
-
               <button
+                id="btn-finish-assign"
                 type="button"
-                className={`btn btn-xs ${showSavedCombos ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setShowSavedCombos((prev) => !prev)}
+                className="btn btn-accent btn-sm"
+                onClick={() => onSetAssignMode(false)}
               >
-                <Layers size={12} />
-                Uložené kombinace ({configuredCombos.length})
+                <Check size={14} />
+                Hotovo
               </button>
             </div>
           </div>
 
-          {showSavedCombos && (
-            <div className="saved-combos-drawer">
-              {configuredCombos.length === 0 ? (
-                <p className="field-hint" style={{ margin: 0 }}>
-                  Zatím není nastavena žádná kombinace filtrů.
-                </p>
-              ) : (
-                <div className="saved-combos-list">
-                  {configuredCombos.map((c) => {
-                    const isCurrent = c.comboKey === comboKey;
-                    return (
-                      <button
-                        key={c.comboKey}
-                        type="button"
-                        className={`saved-combo-item ${isCurrent ? 'active' : ''}`}
-                        onClick={() => onApplyFilterCombination(c.filterValues)}
-                      >
-                        <span className="saved-combo-label">{c.label}</span>
-                        <span className="saved-combo-count">{c.validCount} pod.</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+          <div className="toolbar-row" style={{ marginTop: '0.6rem' }}>
+            <div className="search-wrap" style={{ flex: 1 }}>
+              <Search size={14} className="search-icon" />
+              <input
+                type="search"
+                className="search-input"
+                value={assignSearch}
+                onChange={(e) => setAssignSearch(e.target.value)}
+                placeholder="Hledat podmínku…"
+              />
             </div>
-          )}
 
-          <div className="search-wrap" style={{ marginTop: '0.65rem' }}>
-            <Search size={14} className="search-icon" />
-            <input
-              type="search"
-              className="search-input"
-              value={assignSearch}
-              onChange={(e) => setAssignSearch(e.target.value)}
-              placeholder="Filtrovat seznam podmínek…"
-            />
+            {otherConfiguredCombos.length > 0 && (
+              <select
+                className="select-input copy-combo-select-clean"
+                value={copySourceKey}
+                onChange={(e) => handleCopyFromCombo(e.target.value)}
+                aria-label="Zkopírovat z jiné kombinace"
+              >
+                <option value="">Zkopírovat z…</option>
+                {otherConfiguredCombos.map((c) => (
+                  <option key={c.comboKey} value={c.comboKey}>
+                    {c.label} ({c.validCount})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -376,7 +305,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
               onClick={onOpenConditionsTab}
             >
               <Plus size={14} />
-              Přejít do seznamu podmínek
+              Přidat podmínky
             </button>
           </div>
         ) : (
@@ -402,7 +331,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                       onClick={() => onTogglePhase(group.id)}
                       aria-expanded={!isCollapsed}
                     >
-                      {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                      {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                       <span className="phase-title">{group.title}</span>
                       <span className="phase-count">
                         {selectedInGroup}/{allGroupIds.length}
@@ -415,7 +344,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                         className="btn btn-ghost btn-xs"
                         onClick={() => handleToggleAssignGroup(group.id)}
                       >
-                        {allInGroupSelected ? 'Zrušit skupinu' : 'Vybrat skupinu'}
+                        {allInGroupSelected ? 'Zrušit' : 'Vše'}
                       </button>
                     )}
                   </div>
@@ -436,7 +365,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                               className={`assign-checkbox ${isAssigned ? 'checked' : ''}`}
                               aria-hidden="true"
                             >
-                              {isAssigned && <Check size={13} strokeWidth={3} />}
+                              {isAssigned && <Check size={12} strokeWidth={3} />}
                             </span>
                             <span className="assign-row-text">
                               <span className="assign-row-title">{item.title}</span>
@@ -449,15 +378,16 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                       })}
 
                       <form
-                        className="quick-add-condition-row"
+                        className="quick-add-minimal"
                         onSubmit={(e) => {
                           e.preventDefault();
                           void handleQuickAddAndAssign(group.id);
                         }}
                       >
+                        <Plus size={14} className="quick-add-icon" />
                         <input
                           type="text"
-                          className="text-input quick-add-input"
+                          className="quick-add-bare-input"
                           value={quickAddByGroup[group.id] ?? ''}
                           onChange={(e) =>
                             setQuickAddByGroup((prev) => ({
@@ -465,17 +395,14 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                               [group.id]: e.target.value,
                             }))
                           }
-                          placeholder="+ Přidat novou podmínku a rovnou zaškrtnout (Enter)…"
+                          placeholder="Přidat podmínku a rovnou zaškrtnout…"
                           maxLength={300}
                         />
-                        <button
-                          type="submit"
-                          className="btn btn-secondary btn-sm"
-                          disabled={!(quickAddByGroup[group.id] || '').trim()}
-                        >
-                          <Plus size={14} />
-                          Přidat
-                        </button>
+                        {(quickAddByGroup[group.id] || '').trim() && (
+                          <button type="submit" className="btn btn-secondary btn-xs">
+                            Přidat
+                          </button>
+                        )}
                       </form>
                     </div>
                   )}
@@ -489,44 +416,68 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
   }
 
   // ============================================================================
-  // Render: Normal Checklist Mode
+  // Render: Normal Checklist Mode (Clean & Simple)
   // ============================================================================
+  if (totalCount === 0) {
+    return (
+      <section aria-label="Checklist podmínek">
+        <div className="surface-card empty-state" style={{ padding: '3rem 1.5rem' }}>
+          <p style={{ fontWeight: 500, color: 'var(--ink)', marginBottom: '0.35rem' }}>
+            Pro tento filtr zatím nejsou přiřazené žádné podmínky.
+          </p>
+          {isAdmin && (
+            <div
+              className="row"
+              style={{ gap: '0.5rem', justifyContent: 'center', marginTop: '1rem' }}
+            >
+              <button
+                id="btn-enter-assign-mode"
+                type="button"
+                className="btn btn-accent btn-sm"
+                onClick={() => onSetAssignMode(true)}
+              >
+                <ListChecks size={14} />
+                Přiřadit podmínky
+              </button>
+              {validConditionIds.size === 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenConditionsTab}
+                >
+                  <Plus size={14} />
+                  Seznam podmínek
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section aria-label="Checklist podmínek">
       <div className="summary-banner sticky-progress">
-        <div className="summary-top-row">
-          <div className="combo-chips-row">
-            {summaryChips.length === 0 ? (
-              <span className="combo-chip">Vše (bez filtru)</span>
-            ) : (
-              summaryChips.map((chip) => (
-                <span key={chip.paramId} className="combo-chip">
-                  <span className="combo-chip-key">{chip.paramLabel}:</span>{' '}
-                  <strong>{chip.optionLabels.join(', ')}</strong>
-                </span>
-              ))
-            )}
-          </div>
-
-          {isAdmin && (
-            <button
-              id="btn-enter-assign-mode"
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onSetAssignMode(true)}
-            >
-              <ListChecks size={14} />
-              Přiřadit podmínky
-            </button>
-          )}
-        </div>
-
-        <div className="progress-section" style={{ marginTop: '0.6rem' }}>
+        <div className="progress-section">
           <div className="progress-header">
             <span className="progress-label">
-              Splněno <strong>{completedCount}</strong> z <strong>{totalCount}</strong> podmínek
+              Splněno <strong>{completedCount}</strong> z <strong>{totalCount}</strong>
             </span>
-            <span className="progress-pct">{progressPct}%</span>
+            <div className="row" style={{ gap: '0.6rem' }}>
+              <span className="progress-pct">{progressPct}%</span>
+              {isAdmin && (
+                <button
+                  id="btn-enter-assign-mode"
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => onSetAssignMode(true)}
+                >
+                  <ListChecks size={13} />
+                  Přiřadit
+                </button>
+              )}
+            </div>
           </div>
           <div className="progress-track">
             <div className="progress-fill" style={{ width: `${progressPct}%` }} />
@@ -541,7 +492,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
               className="search-input"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="Hledat v podmínkách…"
+              placeholder="Hledat…"
             />
           </div>
 
@@ -560,44 +511,10 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
         </div>
       </div>
 
-      {totalCount === 0 ? (
-        <div className="surface-card empty-state" style={{ padding: '3rem 1.5rem' }}>
-          <Sparkles size={26} style={{ color: 'var(--ink-3)', marginBottom: '0.5rem' }} />
-          <p style={{ fontWeight: 500, color: 'var(--ink)', marginBottom: '0.25rem' }}>
-            Pro tuto kombinaci filtrů zatím nejsou přiřazené žádné podmínky.
-          </p>
-          <p className="field-hint" style={{ marginBottom: '1rem' }}>
-            {isAdmin
-              ? 'Klikněte níže a zaškrtněte podmínky ze seznamu, které platí pro tuto kombinaci.'
-              : 'Vyberte jinou kombinaci parametrů v levém panelu.'}
-          </p>
-          {isAdmin && (
-            <div className="row" style={{ gap: '0.5rem', justifyContent: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-accent btn-sm"
-                onClick={() => onSetAssignMode(true)}
-              >
-                <ListChecks size={14} />
-                Přiřadit podmínky pro tento filtr
-              </button>
-              {validConditionIds.size === 0 && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onOpenConditionsTab}
-                >
-                  <Plus size={14} />
-                  Přidat podmínky do seznamu
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      ) : filteredChecklistItems.length === 0 ? (
+      {filteredChecklistItems.length === 0 ? (
         <div className="surface-card empty-state" style={{ padding: '2.5rem 1.5rem' }}>
-          <CheckSquare size={24} style={{ color: 'var(--ink-3)', marginBottom: '0.4rem' }} />
-          <p>Žádná podmínka neodpovídá hledání nebo zvolenému stavu.</p>
+          <CheckSquare size={22} style={{ color: 'var(--ink-3)', marginBottom: '0.4rem' }} />
+          <p>Nic neodpovídá filtru.</p>
         </div>
       ) : (
         <div className="phase-stack">
@@ -616,7 +533,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                     onClick={() => onTogglePhase(group.id)}
                     aria-expanded={!isCollapsed}
                   >
-                    {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                    {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                     <span className="phase-title">{group.title}</span>
                     <span className="phase-count">
                       {doneInGroup}/{itemsInGroup.length}
@@ -640,7 +557,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                             aria-pressed={done}
                             aria-label={`Označit „${item.title}“`}
                           >
-                            {done && <Check size={13} strokeWidth={3} />}
+                            {done && <Check size={12} strokeWidth={3} />}
                           </button>
 
                           <div className="check-content">
@@ -660,7 +577,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                               <div
                                 className="item-note-pill"
                                 onClick={() => startEditingNote(item)}
-                                title="Kliknutím upravíte poznámku"
+                                title="Upravit poznámku"
                               >
                                 {note}
                               </div>
@@ -681,7 +598,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                                       setEditingNoteId(null);
                                     }
                                   }}
-                                  placeholder="Vlastní poznámka…"
+                                  placeholder="Poznámka…"
                                   autoFocus
                                 />
                                 <button
