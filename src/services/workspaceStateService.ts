@@ -1,4 +1,4 @@
-import { type FilterValues, migrateLegacyRpList } from '../types';
+import type { FilterValues } from '../types';
 
 export type ChecklistStatusFilter = 'ALL' | 'TODO' | 'DONE';
 
@@ -15,7 +15,7 @@ export interface PersistedWorkspaceState {
   checklistViewByContact: Record<string, ContactChecklistViewState>;
 }
 
-export const LS_WORKSPACE_STATE_KEY = 'cez_pripojeni_workspace_state_v1';
+export const LS_WORKSPACE_STATE_KEY = 'podminky_v2_workspace_state';
 
 export const DEFAULT_CHECKLIST_VIEW_STATE: ContactChecklistViewState = {
   searchQuery: '',
@@ -35,8 +35,9 @@ function sanitizeFilterValuesByContact(raw: unknown): Record<string, FilterValue
     const fv: FilterValues = {};
     for (const [paramId, optIds] of Object.entries(fvRaw)) {
       if (Array.isArray(optIds)) {
-        const cleaned = optIds.filter((v): v is string => typeof v === 'string');
-        fv[paramId] = paramId === 'rp' ? migrateLegacyRpList(cleaned) : cleaned;
+        fv[paramId] = Array.from(
+          new Set(optIds.filter((v): v is string => typeof v === 'string' && v.length > 0))
+        );
       }
     }
     out[contactId] = fv;

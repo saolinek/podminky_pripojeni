@@ -2409,3 +2409,691 @@ h3 {
     margin-bottom: 0.75rem;
   }
 }
+
+/* ============================================================================
+   V2 Universal Redesign — Inline Filter Builder, Assignment Mode & Clean List
+   ============================================================================ */
+.workspace-grid.config-wide {
+  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+}
+
+.btn-xs {
+  padding: 0.28rem 0.58rem;
+  font-size: 0.78rem;
+  border-radius: var(--r-sm);
+  gap: 0.3rem;
+}
+
+.choice-btn-hint {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 400;
+  opacity: 0.72;
+  margin-top: 0.05rem;
+}
+
+/* Inline Filter Builder inside Parametry zdroje */
+.config-edit-mode {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.inline-builder-body {
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+}
+
+.inline-filter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.inline-filter-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  overflow: hidden;
+}
+
+.inline-filter-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.48rem 0.55rem;
+  background: var(--surface);
+}
+
+.inline-filter-expand {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  padding: 0.1rem 0;
+  color: var(--ink);
+}
+
+.inline-filter-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-filter-meta {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.inline-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.12rem;
+  flex-shrink: 0;
+}
+
+.inline-filter-card-body {
+  padding: 0.75rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.inline-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.inline-option-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.inline-opt-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.36rem 0.55rem;
+  font-size: 0.84rem;
+}
+
+.inline-add-option-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.inline-cond-box {
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--border);
+}
+
+.inline-cond-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.inline-add-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.inline-builder-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+
+/* Combination chips */
+.summary-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.combo-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.combo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: var(--r-pill);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.combo-chip-key {
+  color: var(--ink-2);
+}
+
+/* Assignment Mode Banner & Rows */
+.assign-banner {
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: var(--r-lg);
+  padding: 0.95rem 1.1rem;
+  margin-bottom: 1rem;
+  box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-sm);
+}
+
+.assign-banner-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.7rem;
+}
+
+.assign-banner-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 0.45rem;
+}
+
+.assign-banner-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.assign-counter {
+  font-size: 0.84rem;
+  color: var(--ink-2);
+}
+
+.assign-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.copy-combo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.copy-combo-icon {
+  position: absolute;
+  left: 0.5rem;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.copy-combo-select {
+  padding: 0.26rem 0.55rem 0.26rem 1.65rem;
+  font-size: 0.78rem;
+  max-width: 230px;
+  height: auto;
+}
+
+.saved-combos-drawer {
+  margin-top: 0.65rem;
+  padding: 0.65rem;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+}
+
+.saved-combos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.saved-combo-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.82rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.saved-combo-item:hover {
+  border-color: var(--border-strong);
+}
+
+.saved-combo-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.saved-combo-label {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.saved-combo-count {
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.phase-stack,
+.conditions-groups-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.phase-card {
+  overflow: hidden;
+}
+
+.phase-card.drop-target-phase {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.phase-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.95rem;
+  background: var(--subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.phase-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0;
+  text-align: left;
+}
+
+.phase-count {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 0.08rem 0.48rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.assign-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.assign-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.68rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+
+.assign-row:hover {
+  background: var(--surface-hover);
+}
+
+.assign-row.assigned {
+  background: var(--accent-soft);
+}
+
+.assign-checkbox {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: #fff;
+  transition: all 0.12s ease;
+}
+
+.assign-checkbox.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.assign-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.assign-row-title {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.assign-row-desc {
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+/* Clean Conditions List View */
+.db-top-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.db-heading {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.db-subheading {
+  margin: 0.2rem 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+
+.db-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.admin-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--r-pill);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.db-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.95rem;
+  margin-bottom: 1rem;
+}
+
+.conditions-list-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.conditions-empty-row {
+  padding: 0.9rem 1rem;
+  font-size: 0.85rem;
+  color: var(--ink-3);
+}
+
+.condition-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.62rem 0.95rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  transition: background-color 0.12s ease;
+}
+
+.condition-list-row:hover {
+  background: var(--surface-hover);
+}
+
+.condition-list-row.dragging {
+  opacity: 0.45;
+}
+
+.condition-list-row.drop-target {
+  border-top: 2px solid var(--accent);
+}
+
+.drag-handle {
+  color: var(--ink-3);
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.condition-list-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.condition-list-title {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.condition-list-desc {
+  font-size: 0.8rem;
+  color: var(--ink-2);
+  margin-top: 0.1rem;
+}
+
+.condition-usage-pill {
+  font-size: 0.74rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--r-pill);
+  background: var(--subtle);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.condition-usage-pill.unused {
+  color: var(--ink-3);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+}
+
+.condition-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.quick-add-condition-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  background: var(--subtle);
+}
+
+.quick-add-input {
+  flex: 1;
+  background: var(--surface);
+  padding: 0.4rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+.check-desc {
+  font-size: 0.82rem;
+  color: var(--ink-2);
+  margin-top: 0.15rem;
+}
+
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.status-pills {
+  display: inline-flex;
+  padding: 0.18rem;
+  background: var(--subtle);
+  border-radius: var(--r-md);
+  gap: 0.15rem;
+}
+
+.status-pill {
+  border: none;
+  background: transparent;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--r-sm);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.status-pill.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.checklist-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.72rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.check-item:last-child {
+  border-bottom: none;
+}
+
+.check-item.done .check-title {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.check-box {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: #fff;
+}
+
+.check-box.checked {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.check-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.check-title {
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.item-note-pill {
+  display: inline-block;
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  border: 1px solid var(--note-border);
+  font-size: 0.8rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.note-editor-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+}
+
+.check-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 920px) {
+  .workspace-grid.config-wide {
+    grid-template-columns: 1fr;
+  }
+}
